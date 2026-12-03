@@ -1,0 +1,19 @@
+{
+  "name": "roadbook-commuter",
+  "version": "1.0.0",
+  "description": "Mobile-first FIA/DMD2-style digital rally roadbook PWA that translates Google Maps directions into tulip navigation.",
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 8080",
+    "test": "node --test tests/roadbook.test.mjs"
+  },
+  "keywords": [
+    "rally",
+    "roadbook",
+    "fia",
+    "dmd2",
+    "tulip",
+    "pwa",
+    "navigation"
+  ]
+}

@@ -1,0 +1,643 @@
+/**
+ * Live Rally Cockpit Engine:
+ *  - Browser Geolocation API (watchPosition) telemetry
+ *  - Built-in Drive Simulator along route polyline (1x / 2x / 5x)
+ *  - Resetting Tripmeter, Total Odo, Live CAP Heading, Speed (km/h)
+ *  - 40m Waypoint Proximity Auto-Advance with subtle Web Audio chime
+ *  - +0.01 / -0.01 km Manual Trip Adjust & Odo Sync
+ *  - Keyboard & Bluetooth Media-Key (MediaSession) scrolling hooks
+ *  - Screen Wake Lock API & Tactical Canvas Map Safety Fallback
+ */
+
+import {
+  angleDeltaDeg,
+  bearingDeg,
+  formatCap,
+  formatKm,
+  haversineMeters,
+  polylineLengthMeters,
+  sampleAlongPolyline,
+} from './geo.js';
+
+export const WAYPOINT_TRIGGER_METERS = 40;
+export const VISIBLE_NOTES = 4;
+export const ACTIVE_ROW_SLOT = 1; // 2nd visible row (0-indexed)
+
+/**
+ * Compute windowStart so the active upcoming note sits on the 2nd visible row (index 1),
+ * clamped so 4 full notes are always visible when totalRows >= 4.
+ */
+export function computeAnchoredWindowStart(totalRows, activeIndex) {
+  const maxStart = Math.max(0, totalRows - VISIBLE_NOTES);
+  return Math.max(0, Math.min(maxStart, activeIndex - ACTIVE_ROW_SLOT));
+}
+
+/**
+ * Scroll the 4-note roadbook window by deltaRows (-1 up, +1 down) WITHOUT changing activeIndex.
+ */
+export function scrollRoadbookWindow(totalRows, currentWindowStart, deltaRows) {
+  const maxStart = Math.max(0, totalRows - VISIBLE_NOTES);
+  return Math.max(0, Math.min(maxStart, currentWindowStart + deltaRows));
+}
+
+export class RallyCockpit {
+  constructor({ onTelemetry, onActiveRowChange, onWaypointCaptured, onStatus, onScrollPaper }) {
+    this.onTelemetry = onTelemetry || (() => {});
+    this.onActiveRowChange = onActiveRowChange || (() => {});
+    this.onWaypointCaptured = onWaypointCaptured || (() => {});
+    this.onStatus = onStatus || (() => {});
+    this.onScrollPaper = onScrollPaper || null;
+
+    this.roadbook = null;
+    this.activeIndex = 1; // Index 0 is DSS Start; active upcoming target starts at Tulip #2
+    this.mode = 'idle'; // 'idle' | 'gps' | 'sim'
+
+    // Telemetry state
+    this.totalOdoMeters = 0;
+    this.tripMeters = 0;
+    this.liveCap = null;
+    this.speedKmh = 0;
+    this.position = null;
+    this.accuracyMeters = null;
+    this.distToWaypoint = null;
+
+    // Internals
+    this._watchId = null;
+    this._lastFix = null;
+    this._simTimer = null;
+    this._simDistanceMeters = 0;
+    this._simSpeedMultiplier = 2;
+    this._simPaused = false;
+    this._audioCtx = null;
+    this._soundEnabled = true;
+    this._wakeLock = null;
+  }
+
+  loadRoadbook(roadbook) {
+    this.stop();
+    this.roadbook = roadbook;
+    this.activeIndex = roadbook.rows.length > 1 ? 1 : 0;
+    this.totalOdoMeters = 0;
+    this.tripMeters = 0;
+    this.liveCap = roadbook.rows[0]?.outCap ?? 0;
+    this.speedKmh = 0;
+    this.position = roadbook.rows[0]?.waypoint || roadbook.polyline[0] || null;
+    this.accuracyMeters = null;
+    this._simDistanceMeters = 0;
+    this._simPaused = false;
+    this._lastFix = null;
+
+    for (const row of roadbook.rows) {
+      row.passed = row.index === 0;
+    }
+
+    this._recomputeWaypointDistance();
+    this.onActiveRowChange(this.activeIndex, { reason: 'load' });
+    this._emitTelemetry();
+  }
+
+  setSoundEnabled(enabled) {
+    this._soundEnabled = Boolean(enabled);
+  }
+
+  /**
+   * Adjust partial tripmeter and total odo by deltaKm (e.g., +0.01 or -0.01 km).
+   */
+  adjustTripKm(deltaKm) {
+    const deltaMeters = deltaKm * 1000;
+    this.tripMeters = Math.max(0, this.tripMeters + deltaMeters);
+    this.totalOdoMeters = Math.max(0, this.totalOdoMeters + deltaMeters);
+    this._emitTelemetry();
+  }
+
+  /**
+   * Reset resetting Tripmeter to 0.00 km (just like hitting reset on an ICO/DMD2 remote).
+   */
+  resetTrip() {
+    this.tripMeters = 0;
+    this._emitTelemetry();
+  }
+
+  /**
+   * Sync Total Odo to the previous tulip's official roadbook distance and zero Tripmeter.
+   */
+  syncOdoToActive() {
+    if (!this.roadbook) return;
+    const prevIdx = Math.max(0, this.activeIndex - 1);
+    const refRow = this.roadbook.rows[prevIdx];
+    if (refRow) {
+      this.totalOdoMeters = refRow.totalMeters;
+      this.tripMeters = 0;
+      this._emitTelemetry();
+    }
+  }
+
+  /**
+   * Manually step active roadbook row by delta (+1 next, -1 prev) via buttons, keyboard, or Bluetooth media keys.
+   */
+  stepRow(delta) {
+    if (!this.roadbook || !this.roadbook.rows.length) return;
+    const nextIdx = Math.max(0, Math.min(this.roadbook.rows.length - 1, this.activeIndex + delta));
+    if (nextIdx !== this.activeIndex) {
+      this.setActiveRow(nextIdx, 'manual');
+    }
+  }
+
+  setActiveRow(index, reason = 'manual') {
+    if (!this.roadbook) return;
+    const clamped = Math.max(0, Math.min(this.roadbook.rows.length - 1, index));
+    this.activeIndex = clamped;
+    this.roadbook.rows.forEach((r, idx) => {
+      r.passed = idx < clamped;
+    });
+
+    // If manually jumping while in simulator mode, also jump the simulated car just before this segment
+    if (reason === 'manual-jump' && this.mode === 'sim') {
+      const targetPrev = this.roadbook.rows[Math.max(0, clamped - 1)];
+      if (targetPrev) {
+        this._simDistanceMeters = targetPrev.totalMeters;
+        this.totalOdoMeters = targetPrev.totalMeters;
+        this.tripMeters = 0;
+      }
+    }
+
+    this._recomputeWaypointDistance();
+    this.onActiveRowChange(this.activeIndex, { reason });
+    this._emitTelemetry();
+  }
+
+  /**
+   * Start Live GPS mode using browser Geolocation API (watchPosition).
+   */
+  startGps() {
+    if (!('geolocation' in navigator)) {
+      this.onStatus({ type: 'error', message: 'Geolocation API is not available in this browser.' });
+      return false;
+    }
+    this.stop();
+    this.mode = 'gps';
+    this._lastFix = null;
+    this._requestWakeLock();
+    this._setupMediaSession();
+    this.onStatus({ type: 'gps', message: 'GPS ACTIVE · ACQUIRING HIGH-ACCURACY FIX' });
+
+    this._watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, heading, speed, accuracy } = pos.coords;
+        this.processPositionFix({
+          lat: latitude,
+          lng: longitude,
+          heading: typeof heading === 'number' && !Number.isNaN(heading) ? heading : null,
+          speedKmh: typeof speed === 'number' && !Number.isNaN(speed) ? Math.max(0, speed * 3.6) : null,
+          accuracy,
+          timestamp: pos.timestamp || Date.now(),
+        });
+      },
+      (err) => {
+        this.onStatus({
+          type: 'warn',
+          message: `GPS: ${err.message || 'Permission denied'}. Use SIM mode to test.`,
+        });
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 1000,
+        timeout: 12000,
+      }
+    );
+
+    return true;
+  }
+
+  /**
+   * Start built-in Drive Simulator along the loaded route polyline.
+   */
+  startSim(speedMultiplier = 2) {
+    if (!this.roadbook || !this.roadbook.polyline?.length) return false;
+    this.stop();
+    this.mode = 'sim';
+    this._simSpeedMultiplier = speedMultiplier;
+    this._simPaused = false;
+    this._lastFix = null;
+    this._requestWakeLock();
+    this._setupMediaSession();
+
+    const totalLen = polylineLengthMeters(this.roadbook.polyline);
+    if (this._simDistanceMeters >= totalLen - 10) {
+      this._simDistanceMeters = 0;
+      this.totalOdoMeters = 0;
+      this.tripMeters = 0;
+      this.activeIndex = this.roadbook.rows.length > 1 ? 1 : 0;
+      this.roadbook.rows.forEach((r, i) => (r.passed = i === 0));
+      this.onActiveRowChange(this.activeIndex, { reason: 'sim-restart' });
+    }
+
+    this.onStatus({
+      type: 'sim',
+      message: `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+    });
+
+    const tickMs = 200;
+    this._simTimer = window.setInterval(() => {
+      if (this._simPaused) return;
+      const activeRow = this.roadbook.rows[this.activeIndex];
+      const baseSpeedKmh = activeRow?.speedLimitKmh || 55;
+      // Gently slow down when approaching a turn within 90m for realistic feel
+      const approachFactor =
+        this.distToWaypoint !== null && this.distToWaypoint < 90 ? 0.58 : 0.92;
+      const simSpeedKmh = Math.max(22, Math.round(baseSpeedKmh * approachFactor));
+      const metersPerSec = (simSpeedKmh * 1000) / 3600;
+      const stepMeters = metersPerSec * (tickMs / 1000) * this._simSpeedMultiplier;
+
+      this._simDistanceMeters += stepMeters;
+      const sample = sampleAlongPolyline(this.roadbook.polyline, this._simDistanceMeters);
+
+      this.processPositionFix({
+        lat: sample.lat,
+        lng: sample.lng,
+        heading: sample.heading,
+        speedKmh: simSpeedKmh,
+        accuracy: 4,
+        timestamp: Date.now(),
+        forcedStepMeters: stepMeters,
+      });
+
+      if (sample.done) {
+        // Trigger final finish row capture
+        this._captureCurrentWaypoint();
+        this.pauseSim(true);
+        this.onStatus({ type: 'done', message: 'STAGE COMPLETE · ASS FINISH REACHED' });
+      }
+    }, tickMs);
+
+    return true;
+  }
+
+  setSimSpeed(multiplier) {
+    this._simSpeedMultiplier = multiplier;
+    if (this.mode === 'sim' && !this._simPaused) {
+      this.onStatus({
+        type: 'sim',
+        message: `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+      });
+    }
+  }
+
+  pauseSim(forcePause) {
+    if (this.mode !== 'sim') return;
+    this._simPaused = typeof forcePause === 'boolean' ? forcePause : !this._simPaused;
+    this.onStatus({
+      type: 'sim',
+      message: this._simPaused
+        ? 'SIM PAUSED · PRESS SPACE OR PLAY'
+        : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+    });
+    this._emitTelemetry();
+  }
+
+  stop() {
+    if (this._watchId !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(this._watchId);
+      this._watchId = null;
+    }
+    if (this._simTimer !== null) {
+      window.clearInterval(this._simTimer);
+      this._simTimer = null;
+    }
+    this.mode = 'idle';
+    this._releaseWakeLock();
+    this._emitTelemetry();
+  }
+
+  /**
+   * Core position processor shared identically by real GPS `watchPosition` and Drive Simulator.
+   */
+  processPositionFix(fix) {
+    const prev = this._lastFix;
+    const pos = { lat: fix.lat, lng: fix.lng };
+
+    let deltaM = 0;
+    if (typeof fix.forcedStepMeters === 'number') {
+      deltaM = fix.forcedStepMeters;
+    } else if (prev) {
+      const rawDist = haversineMeters(prev, pos);
+      const dtSec = Math.max(0.1, (fix.timestamp - prev.timestamp) / 1000);
+      // Filter stationary GPS drift (< 2.5m) and impossible teleports (> 75 m/s)
+      if (rawDist >= 2.5 && rawDist / dtSec < 75) {
+        deltaM = rawDist;
+      }
+    }
+
+    if (deltaM > 0) {
+      this.totalOdoMeters += deltaM;
+      this.tripMeters += deltaM;
+    }
+
+    // Heading: prefer sensor heading, else derive from consecutive positions
+    if (fix.heading !== null && fix.heading !== undefined) {
+      this.liveCap = ((Math.round(fix.heading) % 360) + 360) % 360;
+    } else if (prev && deltaM >= 3) {
+      this.liveCap = bearingDeg(prev, pos);
+    }
+
+    // Speed km/h
+    if (fix.speedKmh !== null && fix.speedKmh !== undefined) {
+      this.speedKmh = Math.round(fix.speedKmh);
+    } else if (prev && deltaM > 0) {
+      const dtSec = Math.max(0.2, (fix.timestamp - prev.timestamp) / 1000);
+      this.speedKmh = Math.round((deltaM / dtSec) * 3.6);
+    }
+
+    this.position = pos;
+    this.accuracyMeters = fix.accuracy ?? null;
+    this._lastFix = { ...pos, timestamp: fix.timestamp };
+
+    // Check 40m waypoint auto-advance trigger
+    this._recomputeWaypointDistance();
+    if (
+      this.roadbook &&
+      this.distToWaypoint !== null &&
+      this.distToWaypoint <= WAYPOINT_TRIGGER_METERS
+    ) {
+      this._captureCurrentWaypoint();
+    }
+
+    this._emitTelemetry();
+  }
+
+  _recomputeWaypointDistance() {
+    if (!this.roadbook || !this.position) {
+      this.distToWaypoint = null;
+      return;
+    }
+    const targetRow = this.roadbook.rows[this.activeIndex];
+    if (!targetRow?.waypoint) {
+      this.distToWaypoint = null;
+      return;
+    }
+    this.distToWaypoint = Math.round(haversineMeters(this.position, targetRow.waypoint));
+  }
+
+  _captureCurrentWaypoint() {
+    if (!this.roadbook) return;
+    const row = this.roadbook.rows[this.activeIndex];
+    if (!row || row.passed) return;
+
+    row.passed = true;
+    this._playAdvanceBeep(row.maneuver === 'ARRIVE');
+    this.onWaypointCaptured(row);
+
+    // Reset partial tripmeter at each captured tulip!
+    this.tripMeters = 0;
+
+    if (this.activeIndex < this.roadbook.rows.length - 1) {
+      this.activeIndex += 1;
+      this._recomputeWaypointDistance();
+      this.onActiveRowChange(this.activeIndex, { reason: 'auto-40m' });
+    }
+  }
+
+  _playAdvanceBeep(isFinish = false) {
+    if (!this._soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this._audioCtx) this._audioCtx = new AudioCtx();
+      const ctx = this._audioCtx;
+      if (ctx.state === 'suspended') ctx.resume();
+
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(isFinish ? 1046 : 880, now);
+      if (isFinish) {
+        osc.frequency.setValueAtTime(1318, now + 0.12);
+      }
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isFinish ? 0.35 : 0.16));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + (isFinish ? 0.36 : 0.17));
+    } catch {
+      // Audio blocked before gesture — ignore cleanly
+    }
+  }
+
+  async _requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !this._wakeLock) {
+        this._wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch {
+      // Wake lock not permitted or unsupported
+    }
+  }
+
+  async _releaseWakeLock() {
+    try {
+      if (this._wakeLock) {
+        await this._wakeLock.release();
+        this._wakeLock = null;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Wire MediaSession API so Bluetooth handlebar / steering-wheel media remotes
+   * (Next Track / Previous Track) scroll the roadbook rows hands-free.
+   */
+  _setupMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: this.roadbook?.name || 'Roadbook Commuter',
+        artist: 'FIA / DMD2 Live Cockpit',
+        album: 'Rally Navigation Practice',
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        if (this.onScrollPaper) this.onScrollPaper(1);
+        else this.stepRow(1);
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => {
+        if (this.onScrollPaper) this.onScrollPaper(-1);
+        else this.stepRow(-1);
+      });
+      navigator.mediaSession.setActionHandler('seekforward', () => this.adjustTripKm(0.01));
+      navigator.mediaSession.setActionHandler('seekbackward', () => this.adjustTripKm(-0.01));
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (this.mode === 'sim') this.pauseSim(false);
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (this.mode === 'sim') this.pauseSim(true);
+      });
+    } catch {
+      // Some browsers restrict specific MediaSession actions
+    }
+  }
+
+  _emitTelemetry() {
+    const activeRow = this.roadbook?.rows?.[this.activeIndex] || null;
+    const targetCap = activeRow ? activeRow.outCap : null;
+    const capDelta =
+      this.liveCap !== null && targetCap !== null
+        ? angleDeltaDeg(this.liveCap, targetCap)
+        : null;
+
+    this.onTelemetry({
+      mode: this.mode,
+      simPaused: this._simPaused,
+      simSpeedMultiplier: this._simSpeedMultiplier,
+      totalOdoMeters: this.totalOdoMeters,
+      totalOdoKm: formatKm(this.totalOdoMeters),
+      tripMeters: this.tripMeters,
+      tripKm: formatKm(this.tripMeters),
+      liveCap: this.liveCap,
+      liveCapFormatted: formatCap(this.liveCap),
+      targetCap,
+      targetCapFormatted: formatCap(targetCap),
+      capDelta,
+      speedKmh: this.speedKmh,
+      speedLimitKmh: activeRow?.speedLimitKmh || null,
+      position: this.position,
+      accuracyMeters: this.accuracyMeters,
+      distToWaypoint: this.distToWaypoint,
+      activeIndex: this.activeIndex,
+      activeRow,
+    });
+  }
+}
+
+/**
+ * Render an offline tactical safety-fallback map onto a <canvas> element.
+ * Shown ONLY when the user explicitly taps "Show Map".
+ */
+export function renderTacticalFallbackMap(canvas, roadbook, telemetry) {
+  if (!canvas || !roadbook?.polyline?.length) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(240, rect.width || 360);
+  const h = Math.max(160, rect.height || 200);
+
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Dark tactical slate background
+  ctx.fillStyle = '#11151c';
+  ctx.fillRect(0, 0, w, h);
+
+  // Compute bounding box
+  let minLat = Infinity,
+    maxLat = -Infinity,
+    minLng = Infinity,
+    maxLng = -Infinity;
+  for (const p of roadbook.polyline) {
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+    if (p.lng < minLng) minLng = p.lng;
+    if (p.lng > maxLng) maxLng = p.lng;
+  }
+
+  const pad = 28;
+  const latSpan = Math.max(0.002, maxLat - minLat);
+  const lngSpan = Math.max(0.002, maxLng - minLng);
+  // Correct longitude compression by cos(midLat)
+  const cosLat = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180);
+  const effLngSpan = lngSpan * cosLat;
+  const scale = Math.min((w - pad * 2) / effLngSpan, (h - pad * 2) / latSpan);
+
+  const offsetX = (w - effLngSpan * scale) / 2;
+  const offsetY = (h - latSpan * scale) / 2;
+
+  const project = (pt) => ({
+    x: offsetX + (pt.lng - minLng) * cosLat * scale,
+    y: h - (offsetY + (pt.lat - minLat) * scale),
+  });
+
+  // Subtle coordinate ticks
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo((w / 4) * i, 0);
+    ctx.lineTo((w / 4) * i, h);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, (h / 4) * i);
+    ctx.lineTo(w, (h / 4) * i);
+    ctx.stroke();
+  }
+
+  // Full route polyline
+  ctx.beginPath();
+  roadbook.polyline.forEach((pt, idx) => {
+    const p = project(pt);
+    if (idx === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  ctx.strokeStyle = '#60a5fa';
+  ctx.lineWidth = 3.5;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Tulip waypoints
+  roadbook.rows.forEach((row, idx) => {
+    if (!row.waypoint) return;
+    const p = project(row.waypoint);
+    const isActive = idx === telemetry?.activeIndex;
+
+    if (isActive) {
+      // 40m capture ring visual
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 12, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 230, 0, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffe600';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, isActive ? 5.5 : 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = isActive ? '#ffe600' : row.passed ? '#22c55e' : '#e2e8f0';
+    ctx.fill();
+    ctx.strokeStyle = '#0d0f12';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  // Current vehicle position arrow
+  if (telemetry?.position) {
+    const vp = project(telemetry.position);
+    const rad = (((telemetry.liveCap || 0) - 90) * Math.PI) / 180;
+    ctx.save();
+    ctx.translate(vp.x, vp.y);
+    ctx.rotate(rad);
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.lineTo(-7, -6.5);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-7, 6.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ff3b30';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // North arrow indicator in top right
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '700 10px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('N ▲', w - 10, 16);
+}

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Roadbook Commuter — Digital Rally Navigation PWA</title>
+  <meta name="description" content="Translate Google Maps driving directions into an interactive FIA/DMD2-style digital rally roadbook with SVG tulip diagrams, CAP headings, and live rally cockpit telemetry." />
+  <meta name="theme-color" content="#0c0e12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RB Commuter" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Top Rally Tower Header -->
+    <header class="top-bar">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">RB</div>
+        <div class="brand-titles">
+          <h1>Roadbook Commuter</h1>
+          <div class="route-subtitle" id="routeSubtitle">Loading stage…</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="icon-btn" id="btnStartGps" title="Start Live GPS WatchPosition">GPS</button>
+        <button type="button" class="icon-btn icon-btn--sim" id="btnStartSim" title="Run Built-In Drive Simulator">SIM</button>
+        <button type="button" class="icon-btn icon-btn--accent" id="btnOpenRoute" title="Enter Origin & Destination">ROUTE</button>
+      </div>
+    </header>
+
+    <!-- Live Rally Cockpit Instrument Cluster (DMD2 / ICO Style) -->
+    <section class="telemetry-cluster" aria-label="Live Rally Telemetry">
+      <div class="telemetry-grid">
+        <div class="instrument-cell">
+          <div class="inst-header">
+            <span class="inst-label">Total Odo</span>
+            <span class="inst-unit">KM</span>
+          </div>
+          <div class="inst-value" id="valOdo">0.00</div>
+          <div class="inst-sub" id="valTargetTotal">WAYPOINT 01</div>
+        </div>
+
+        <div class="instrument-cell instrument-cell--trip">
+          <div class="inst-header">
+            <span class="inst-label">Partial</span>
+            <span class="inst-unit">KM</span>
+          </div>
+          <div class="inst-value inst-value--trip" id="valTrip">0.00</div>
+        </div>
+
+        <div class="instrument-cell">
+          <div class="inst-header">
+            <span class="inst-label">Live CAP</span>
+            <span class="inst-unit">DEG</span>
+          </div>
+          <div class="inst-value inst-value--cap" id="valCap">---°</div>
+        </div>
+
+        <div class="instrument-cell">
+          <div class="inst-header">
+            <span class="inst-label">Speed</span>
+            <span class="inst-unit">KM/H</span>
+          </div>
+          <div class="inst-value inst-value--speed" id="valSpeed">0</div>
+          <div class="inst-sub" id="valSpeedLimit">LIM --</div>
+        </div>
+      </div>
+
+      <!-- Manual Trip Adjust (+0.01 / -0.01) & 40m Waypoint Proximity -->
+      <div class="telemetry-bar">
+        <div class="trip-adjust-group">
+          <button type="button" class="adj-btn" id="btnTripMinus" title="Decrease Trip/Odo by 0.01 km">-0.01</button>
+          <button type="button" class="adj-btn" id="btnTripPlus" title="Increase Trip/Odo by 0.01 km">+0.01</button>
+          <button type="button" class="adj-btn adj-btn--reset" id="btnTripReset" title="Reset Partial Tripmeter to 0.00">RST</button>
+          <button type="button" class="adj-btn" id="btnOdoSync" title="Sync Total Odo to Previous Tulip">SYNC</button>
+        </div>
+        <div class="wpt-badge" id="wptBadge" title="Distance to active waypoint (auto-advances within 40m)">
+          WPT ---m
+        </div>
+      </div>
+    </section>
+
+    <!-- Compact Live Mode & Hide-Map Glance Discipline Status Strip -->
+    <div class="status-strip">
+      <div>
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">STANDBY · TAP SIM OR GPS</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <button type="button" class="slot-toggle-btn" id="btnRecenter" title="Snap active upcoming note back to the 2nd row">ROW 2 LOCK</button>
+        <div class="glance-pill" id="glancePill">MAP HIDDEN</div>
+      </div>
+    </div>
+
+    <!-- Safety Fallback Map Drawer (HIDDEN BY DEFAULT) -->
+    <section class="map-drawer" id="mapDrawer" aria-label="Safety Fallback Map">
+      <div class="map-drawer-header">
+        <span id="mapDrawerLabel">Safety Fallback Map · Glance Discipline Paused</span>
+        <button type="button" class="adj-btn" id="btnCloseMap" style="height:24px;padding:0 8px;font-size:10px;">HIDE MAP</button>
+      </div>
+      <div class="map-viewport">
+        <canvas id="tacticalMapCanvas" aria-label="Tactical route polyline map"></canvas>
+        <div id="googleMapContainer"></div>
+      </div>
+    </section>
+
+    <!-- FIA 3-Column Roadbook Header -->
+    <div class="roadbook-col-headers" role="row">
+      <div>DIST (KM)</div>
+      <div>TULIP / CAP</div>
+      <div>NOTES / HAZARD</div>
+    </div>
+
+    <!-- Fixed 4-Note High-Contrast Roadbook Sheet -->
+    <main class="roadbook-scroll" id="roadbookScroll" aria-label="Rally Roadbook Rows">
+      <div class="roadbook-list" id="roadbookList"></div>
+    </main>
+
+    <!-- Bottom Glove-Friendly Rally Control Dock -->
+    <nav class="control-dock" aria-label="Roadbook Controls">
+      <button type="button" class="dock-btn" id="btnScrollUp" title="Scroll Roadbook Paper Up (ArrowUp / MediaPrev)">
+        ▲ SCROLL UP
+        <span class="sub">PAPER ONLY</span>
+      </button>
+      <button type="button" class="dock-btn" id="btnScrollDown" title="Scroll Roadbook Paper Down (ArrowDown / MediaNext)">
+        ▼ SCROLL DN
+        <span class="sub">PAPER ONLY</span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--map" id="btnToggleMap" title="Toggle Safety Fallback Map (M)">
+        SHOW MAP
+        <span class="sub">HIDDEN</span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--wpt" id="btnPrevWaypoint" title="Set Previous Waypoint as Active (P / Shift+↑)">
+        ⏮ PREV WPT
+        <span class="sub">PREVIOUS WAYPOINT</span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--primary" id="btnSkipWaypoint" title="Skip to Next Waypoint as Active (N / Shift+↓)">
+        SKIP WPT ⏭
+        <span class="sub">SKIP WAYPOINT</span>
+      </button>
+      <button type="button" class="dock-btn" id="btnSimSpeed" title="Toggle Simulator Speed / Pause">
+        2X SIM
+        <span class="sub">TAP TO RUN</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Route Input & Google Maps API Sheet -->
+  <div class="sheet-backdrop" id="routeSheet" role="dialog" aria-modal="true" aria-labelledby="routeSheetTitle">
+    <div class="sheet-panel">
+      <div class="sheet-header">
+        <h2 id="routeSheetTitle">Stage Setup · Route Input</h2>
+        <button type="button" class="icon-btn" id="btnCloseSheet">CLOSE</button>
+      </div>
+
+      <form id="routeForm" autocomplete="off">
+        <div class="field-group">
+          <label class="field-label" for="inputOrigin">
+            <span>Origin (Defaults to Current GPS)</span>
+            <span id="gpsOriginBadge" style="color:#ffe600;">GPS READY</span>
+          </label>
+          <div class="input-row">
+            <input type="text" id="inputOrigin" class="text-input" placeholder="Current GPS Location" value="Current GPS Location" />
+            <button type="button" class="icon-btn" id="btnUseMyGps" title="Use Current GPS Coordinates">GPS</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="inputDestination">
+            <span>Destination (Google Places Autocomplete)</span>
+          </label>
+          <input type="text" id="inputDestination" class="text-input" placeholder="e.g. San Jose Diridon Station, CA" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="inputApiKey">
+            <span>Google Maps API Key (Places + Routes API v2)</span>
+            <span id="apiKeyStatus">OPTIONAL FOR DEMO</span>
+          </label>
+          <div class="input-row">
+            <input type="password" id="inputApiKey" class="text-input" placeholder="AIza... (stored locally in browser)" />
+            <button type="button" class="icon-btn" id="btnSaveApiKey">SAVE</button>
+          </div>
+        </div>
+
+        <button type="submit" class="primary-cta" id="btnGenerateRoute">
+          Generate Rally Roadbook
+        </button>
+        <div class="form-error" id="routeFormError"></div>
+      </form>
+
+      <hr class="section-divider" />
+
+      <div class="field-label" style="margin-bottom:8px;">
+        <span>Instant Practice Stages (San Jose / South Bay)</span>
+        <span>NO API KEY NEEDED</span>
+      </div>
+      <div class="preset-list" id="presetList"></div>
+
+      <hr class="section-divider" />
+
+      <div class="field-label" style="margin-bottom:6px;">
+        <span>Keyboard &amp; Bluetooth Media-Key Controls</span>
+      </div>
+      <div class="shortcuts-grid">
+        <div><kbd>↑</kbd><kbd>↓</kbd> Scroll Paper Only</div>
+        <div><kbd>P</kbd><kbd>N</kbd> Prev / Skip Waypoint</div>
+        <div><kbd>+</kbd><kbd>-</kbd> Trip ±0.01 km</div>
+        <div><kbd>0</kbd> Reset Partial Trip</div>
+        <div><kbd>M</kbd> Show / Hide Map</div>
+        <div><kbd>Space</kbd> Pause / Play Sim</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 40m Waypoint Capture Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/js/app.js"></script>
+</body>
+</html>
