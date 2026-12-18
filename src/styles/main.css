@@ -32,6 +32,8 @@
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 *,
@@ -70,6 +72,14 @@ input {
   border-left: 1px solid var(--bezel-border);
   border-right: 1px solid var(--bezel-border);
   position: relative;
+}
+
+.roadbook-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
 }
 
 @media (max-width: 560px) {
@@ -1272,3 +1282,195 @@ input {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ==========================================================================
+   DMD2 / Rally Tablet Split-Screen Landscape Mode
+   Left Pane: Top Bar + 2x2 Instruments + Adjust Bar + Status + 2x3 Control Dock
+   Right Pane: Full-Height 4-Note High-Contrast FIA Roadbook (+ Optional Map)
+   ========================================================================== */
+@media (orientation: landscape) and (min-width: 580px) {
+  .app-shell {
+    display: grid;
+    max-width: 1200px;
+    width: 100%;
+    grid-template-columns: clamp(260px, 39vw, 360px) 1fr;
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas:
+      "topbar roadbook"
+      "telem  roadbook"
+      "status roadbook"
+      "dock   roadbook";
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+    border-left: 1px solid var(--bezel-border);
+    border-right: 1px solid var(--bezel-border);
+  }
+
+  .top-bar {
+    grid-area: topbar;
+    border-right: 2px solid #000000;
+    padding: calc(6px + var(--safe-top)) 10px 6px;
+  }
+
+  .route-subtitle {
+    max-width: 130px;
+  }
+
+  .telemetry-cluster {
+    grid-area: telem;
+    border-right: 2px solid #000000;
+    border-bottom: 1px solid var(--bezel-border);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 8px 10px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .telemetry-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .telemetry-bar {
+    margin-top: 6px;
+    gap: 4px;
+  }
+
+  .trip-adjust-group {
+    gap: 3px;
+  }
+
+  .adj-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .wpt-badge {
+    padding: 0 7px;
+    font-size: 10px;
+  }
+
+  .status-strip {
+    grid-area: status;
+    border-right: 2px solid #000000;
+    border-bottom: 1px solid var(--bezel-border);
+    padding: 4px 10px;
+  }
+
+  .control-dock {
+    grid-area: dock;
+    border-right: 2px solid #000000;
+    padding: 6px 10px calc(6px + var(--safe-bottom));
+  }
+
+  .roadbook-pane {
+    grid-area: roadbook;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .map-viewport {
+    height: clamp(110px, 34dvh, 190px);
+  }
+
+  .roadbook-col-headers,
+  .rb-row {
+    grid-template-columns: 88px 110px 1fr;
+  }
+
+  .sheet-backdrop {
+    align-items: center;
+  }
+
+  .sheet-panel {
+    max-width: 620px;
+    max-height: 92dvh;
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+}
+
+/* Compact phone landscape (e.g. 844x390 or 800x360 Android Chrome) */
+@media (orientation: landscape) and (min-width: 580px) and (max-height: 460px) {
+  .top-bar {
+    padding: 4px 8px;
+  }
+
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    font-size: 13px;
+  }
+
+  .brand-titles h1 {
+    font-size: 14px;
+  }
+
+  .route-subtitle {
+    display: none;
+  }
+
+  .icon-btn {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .telemetry-cluster {
+    padding: 5px 8px;
+  }
+
+  .telemetry-grid {
+    gap: 4px;
+  }
+
+  .instrument-cell {
+    padding: 4px 6px;
+  }
+
+  .inst-value,
+  .inst-value--trip,
+  .inst-value--cap,
+  .inst-value--speed {
+    font-size: 19px;
+    margin-top: 1px;
+  }
+
+  .inst-sub {
+    font-size: 9px;
+  }
+
+  .telemetry-bar {
+    margin-top: 5px;
+  }
+
+  .adj-btn,
+  .wpt-badge {
+    height: 27px;
+    font-size: 10px;
+    padding: 0 6px;
+  }
+
+  .status-strip {
+    padding: 3px 8px;
+    font-size: 9px;
+  }
+
+  .control-dock {
+    padding: 5px 8px calc(5px + var(--safe-bottom));
+    gap: 4px;
+  }
+
+  .dock-btn {
+    height: 33px;
+    font-size: 12px;
+  }
+
+  .dock-btn span.sub {
+    display: none;
+  }
+}
+

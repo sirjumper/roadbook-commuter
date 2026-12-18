@@ -99,29 +99,32 @@
       </div>
     </div>
 
-    <!-- Safety Fallback Map Drawer (HIDDEN BY DEFAULT) -->
-    <section class="map-drawer" id="mapDrawer" aria-label="Safety Fallback Map">
-      <div class="map-drawer-header">
-        <span id="mapDrawerLabel">Safety Fallback Map · Glance Discipline Paused</span>
-        <button type="button" class="adj-btn" id="btnCloseMap" style="height:24px;padding:0 8px;font-size:10px;">HIDE MAP</button>
-      </div>
-      <div class="map-viewport">
-        <canvas id="tacticalMapCanvas" aria-label="Tactical route polyline map"></canvas>
-        <div id="googleMapContainer"></div>
-      </div>
-    </section>
+    <!-- Right Pane in Landscape / Center Stack in Portrait: Map Fallback + 4-Note Roadbook -->
+    <div class="roadbook-pane">
+      <!-- Safety Fallback Map Drawer (HIDDEN BY DEFAULT) -->
+      <section class="map-drawer" id="mapDrawer" aria-label="Safety Fallback Map">
+        <div class="map-drawer-header">
+          <span id="mapDrawerLabel">Safety Fallback Map · Glance Discipline Paused</span>
+          <button type="button" class="adj-btn" id="btnCloseMap" style="height:24px;padding:0 8px;font-size:10px;">HIDE MAP</button>
+        </div>
+        <div class="map-viewport">
+          <canvas id="tacticalMapCanvas" aria-label="Tactical route polyline map"></canvas>
+          <div id="googleMapContainer"></div>
+        </div>
+      </section>
 
-    <!-- FIA 3-Column Roadbook Header -->
-    <div class="roadbook-col-headers" role="row">
-      <div>DIST (KM)</div>
-      <div>TULIP / CAP</div>
-      <div>NOTES / HAZARD</div>
+      <!-- FIA 3-Column Roadbook Header -->
+      <div class="roadbook-col-headers" role="row">
+        <div>DIST (KM)</div>
+        <div>TULIP / CAP</div>
+        <div>NOTES / HAZARD</div>
+      </div>
+
+      <!-- Fixed 4-Note High-Contrast Roadbook Sheet -->
+      <main class="roadbook-scroll" id="roadbookScroll" aria-label="Rally Roadbook Rows">
+        <div class="roadbook-list" id="roadbookList"></div>
+      </main>
     </div>
-
-    <!-- Fixed 4-Note High-Contrast Roadbook Sheet -->
-    <main class="roadbook-scroll" id="roadbookScroll" aria-label="Rally Roadbook Rows">
-      <div class="roadbook-list" id="roadbookList"></div>
-    </main>
 
     <!-- Bottom Glove-Friendly Rally Control Dock -->
     <nav class="control-dock" aria-label="Roadbook Controls">

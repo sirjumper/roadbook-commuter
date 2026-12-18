@@ -954,8 +954,13 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('resize', () => {
+  const handleViewportChange = () => {
+    syncRoadbookViewport(true);
     if (state.mapVisible) syncMapDisplay();
+  };
+  window.addEventListener('resize', handleViewportChange);
+  window.addEventListener('orientationchange', () => {
+    window.setTimeout(handleViewportChange, 120);
   });
 
   bindKeyboardAndMediaKeys();

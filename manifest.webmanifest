@@ -4,7 +4,7 @@
   "description": "FIA/DMD2-style digital rally roadbook PWA translating Google Maps directions into tulip diagrams, CAP headings, and live rally cockpit telemetry.",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#0d0f12",
   "theme_color": "#0d0f12",
   "categories": ["navigation", "travel", "utilities"],
