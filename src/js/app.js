@@ -968,13 +968,27 @@ function bindEvents() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Ignore SW failure in restricted preview frames
+    let reloadedForSw = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloadedForSw) return;
+      reloadedForSw = true;
+      window.location.reload();
     });
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => reg.update?.())
+      .catch(() => {
+        // Ignore SW failure in restricted preview frames
+      });
   }
 }
 
 function init() {
+  try {
+    screen.orientation?.unlock?.();
+  } catch {
+    // Some browsers disallow unlock outside fullscreen
+  }
   renderDemoPresets();
   bindEvents();
   registerServiceWorker();

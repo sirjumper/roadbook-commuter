@@ -1288,12 +1288,12 @@ input {
    Left Pane: Top Bar + 2x2 Instruments + Adjust Bar + Status + 2x3 Control Dock
    Right Pane: Full-Height 4-Note High-Contrast FIA Roadbook (+ Optional Map)
    ========================================================================== */
-@media (orientation: landscape) and (min-width: 580px) {
+@media (orientation: landscape) and (min-width: 480px) {
   .app-shell {
     display: grid;
     max-width: 1200px;
     width: 100%;
-    grid-template-columns: clamp(260px, 39vw, 360px) 1fr;
+    grid-template-columns: clamp(230px, 39vw, 360px) 1fr;
     grid-template-rows: auto 1fr auto auto;
     grid-template-areas:
       "topbar roadbook"
@@ -1394,7 +1394,7 @@ input {
 }
 
 /* Compact phone landscape (e.g. 844x390 or 800x360 Android Chrome) */
-@media (orientation: landscape) and (min-width: 580px) and (max-height: 460px) {
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 460px) {
   .top-bar {
     padding: 4px 8px;
   }
