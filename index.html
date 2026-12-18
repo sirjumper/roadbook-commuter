@@ -161,32 +161,32 @@
       </div>
 
       <form id="routeForm" autocomplete="off">
+        <div class="engine-banner" id="routingEngineBanner">
+          <span class="engine-dot"></span>
+          <span id="routingEngineLabel">FREE OPENSTREETMAP ROUTING · NO API KEY NEEDED</span>
+        </div>
+
         <div class="field-group">
           <label class="field-label" for="inputOrigin">
             <span>Origin (Defaults to Current GPS)</span>
             <span id="gpsOriginBadge" style="color:#ffe600;">GPS READY</span>
           </label>
-          <div class="input-row">
-            <input type="text" id="inputOrigin" class="text-input" placeholder="Current GPS Location" value="Current GPS Location" />
-            <button type="button" class="icon-btn" id="btnUseMyGps" title="Use Current GPS Coordinates">GPS</button>
+          <div class="autocomplete-wrap">
+            <div class="input-row">
+              <input type="text" id="inputOrigin" class="text-input" placeholder="Current GPS Location" value="Current GPS Location" />
+              <button type="button" class="icon-btn" id="btnUseMyGps" title="Use Current GPS Coordinates">GPS</button>
+            </div>
+            <div class="autocomplete-list" id="originSuggestions" role="listbox" aria-label="Origin suggestions"></div>
           </div>
         </div>
 
         <div class="field-group">
           <label class="field-label" for="inputDestination">
-            <span>Destination (Google Places Autocomplete)</span>
+            <span>Destination (Type Any Address or Place)</span>
           </label>
-          <input type="text" id="inputDestination" class="text-input" placeholder="e.g. San Jose Diridon Station, CA" />
-        </div>
-
-        <div class="field-group">
-          <label class="field-label" for="inputApiKey">
-            <span>Google Maps API Key (Places + Routes API v2)</span>
-            <span id="apiKeyStatus">OPTIONAL FOR DEMO</span>
-          </label>
-          <div class="input-row">
-            <input type="password" id="inputApiKey" class="text-input" placeholder="AIza... (stored locally in browser)" />
-            <button type="button" class="icon-btn" id="btnSaveApiKey">SAVE</button>
+          <div class="autocomplete-wrap">
+            <input type="text" id="inputDestination" class="text-input" placeholder="e.g. San Jose Diridon Station, CA" />
+            <div class="autocomplete-list" id="destinationSuggestions" role="listbox" aria-label="Destination suggestions"></div>
           </div>
         </div>
 
@@ -194,6 +194,19 @@
           Generate Rally Roadbook
         </button>
         <div class="form-error" id="routeFormError"></div>
+
+        <details class="api-details">
+          <summary class="api-summary">
+            <span>Optional: Google Maps API Key (Live Traffic)</span>
+            <span id="apiKeyStatus">USING FREE OSM</span>
+          </summary>
+          <div class="api-details-body">
+            <div class="input-row">
+              <input type="password" id="inputApiKey" class="text-input" placeholder="AIza... (stored locally in browser)" />
+              <button type="button" class="icon-btn" id="btnSaveApiKey">SAVE</button>
+            </div>
+          </div>
+        </details>
       </form>
 
       <hr class="section-divider" />

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roadbook-commuter-v1';
+const CACHE_NAME = 'roadbook-commuter-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const APP_SHELL = [
   './src/js/tulip-svg.js',
   './src/js/roadbook-parser.js',
   './src/js/demo-routes.js',
+  './src/js/osm-routing.js',
   './src/js/google-maps.js',
   './src/js/cockpit.js',
   './src/js/app.js',
@@ -38,10 +39,13 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache Google API calls
+  // Never cache live routing / geocoding API calls
   if (
     url.hostname.includes('googleapis.com') ||
     url.hostname.includes('gstatic.com') ||
+    url.hostname.includes('project-osrm.org') ||
+    url.hostname.includes('photon.komoot.io') ||
+    url.hostname.includes('openstreetmap.org') ||
     event.request.method !== 'GET'
   ) {
     return;

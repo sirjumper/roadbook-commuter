@@ -23,6 +23,10 @@ import {
   computeAnchoredWindowStart,
   scrollRoadbookWindow,
 } from '../src/js/cockpit.js';
+import {
+  convertOsrmRouteToGoogleSchema,
+  mapOsrmManeuver,
+} from '../src/js/osm-routing.js';
 
 test('geo: Haversine distance and cardinal CAP bearings', () => {
   const origin = { lat: 37.3300, lng: -121.8900 };
@@ -222,5 +226,85 @@ test('windowing: 4-note viewport anchors active note on 2nd row and scrolls pape
   // Near end of stage (Finish index 10): clamps windowStart to 7 so 4 full notes [7, 8, 9, 10*] remain visible
   assert.equal(computeAnchoredWindowStart(totalRows, 10), 7);
 });
+
+test('osm-routing: converts OSRM turn-by-turn steps into FIA roadbook rows without duplicate finish or roundabout boxes', () => {
+  assert.equal(mapOsrmManeuver({ type: 'turn', modifier: 'right' }), 'TURN_RIGHT');
+  assert.equal(mapOsrmManeuver({ type: 'fork', modifier: 'left' }), 'FORK_LEFT');
+  assert.equal(mapOsrmManeuver({ type: 'off ramp', modifier: 'right' }), 'RAMP_RIGHT');
+  assert.equal(mapOsrmManeuver({ type: 'roundabout', exit: 2 }), 'ROUNDABOUT_RIGHT');
+
+  const sampleOsrmRoute = {
+    distance: 2150,
+    duration: 240,
+    legs: [
+      {
+        distance: 2150,
+        duration: 240,
+        steps: [
+          {
+            distance: 450,
+            duration: 50,
+            name: 'Olin Ave',
+            geometry: encodePolyline([
+              { lat: 37.3209, lng: -121.9478 },
+              { lat: 37.3235, lng: -121.9478 },
+            ]),
+            maneuver: { type: 'depart', location: [-121.9478, 37.3209] },
+          },
+          {
+            distance: 900,
+            duration: 90,
+            name: 'Stevens Creek Blvd',
+            geometry: encodePolyline([
+              { lat: 37.3235, lng: -121.9478 },
+              { lat: 37.3235, lng: -121.9370 },
+            ]),
+            maneuver: { type: 'turn', modifier: 'right', location: [-121.9478, 37.3235] },
+          },
+          {
+            distance: 750,
+            duration: 95,
+            name: 'Delmas Ave',
+            geometry: encodePolyline([
+              { lat: 37.3235, lng: -121.9370 },
+              { lat: 37.3300, lng: -121.9370 },
+            ]),
+            maneuver: { type: 'roundabout', exit: 2, location: [-121.9370, 37.3235] },
+          },
+          {
+            distance: 50,
+            duration: 5,
+            name: 'Delmas Ave',
+            maneuver: { type: 'exit roundabout', location: [-121.9370, 37.3240] },
+          },
+          {
+            distance: 0,
+            duration: 0,
+            name: 'Delmas Ave',
+            maneuver: { type: 'arrive', location: [-121.9370, 37.3300] },
+          },
+        ],
+      },
+    ],
+  };
+
+  const converted = convertOsrmRouteToGoogleSchema(sampleOsrmRoute);
+  // 3 driving steps (exit roundabout merged into roundabout, trailing arrive stripped into leg.endLocation)
+  assert.equal(converted.legs[0].steps.length, 3);
+  assert.equal(converted.legs[0].steps[2].distanceMeters, 800);
+
+  const rb = parseGoogleRouteToRoadbook(converted, {
+    originLabel: 'Santana Row',
+    destinationLabel: 'Downtown San Jose',
+  });
+  // 3 driving steps + 1 ASS FINISH = 4 total waypoints
+  assert.equal(rb.rows.length, 4);
+  assert.equal(rb.rows[0].shorthand, 'DSS · START');
+  assert.equal(rb.rows[1].shorthand, 'T R');
+  assert.equal(rb.rows[2].shorthand, 'RBT 2nd EXIT');
+  assert.equal(rb.rows[3].shorthand, 'ASS · FINISH');
+  assert.equal(rb.rows[3].totalKm, '2.15');
+});
+
 
 

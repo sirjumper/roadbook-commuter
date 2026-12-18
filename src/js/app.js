@@ -7,6 +7,11 @@
 import { DEMO_ROUTES } from './demo-routes.js';
 import { parseGoogleRouteToRoadbook } from './roadbook-parser.js';
 import {
+  fetchOsmRoute,
+  geocodeOsmAddress,
+  searchOsmPlaces,
+} from './osm-routing.js';
+import {
   attachPlacesAutocomplete,
   fetchGoogleRoute,
   getSavedApiKey,
@@ -59,8 +64,12 @@ const els = {
   routeSheet: document.getElementById('routeSheet'),
   btnCloseSheet: document.getElementById('btnCloseSheet'),
   routeForm: document.getElementById('routeForm'),
+  routingEngineBanner: document.getElementById('routingEngineBanner'),
+  routingEngineLabel: document.getElementById('routingEngineLabel'),
   inputOrigin: document.getElementById('inputOrigin'),
+  originSuggestions: document.getElementById('originSuggestions'),
   inputDestination: document.getElementById('inputDestination'),
+  destinationSuggestions: document.getElementById('destinationSuggestions'),
   inputApiKey: document.getElementById('inputApiKey'),
   btnUseMyGps: document.getElementById('btnUseMyGps'),
   btnSaveApiKey: document.getElementById('btnSaveApiKey'),
@@ -499,12 +508,87 @@ function requestOriginGps(silent = false) {
   });
 }
 
+function updateRoutingEngineBanner() {
+  if (!els.routingEngineBanner || !els.routingEngineLabel) return;
+  const usingGoogle = Boolean(state.googleMapsReady);
+  els.routingEngineBanner.classList.toggle('is-google', usingGoogle);
+  els.routingEngineLabel.textContent = usingGoogle
+    ? 'GOOGLE ROUTES API · LIVE TRAFFIC READY'
+    : 'FREE OPENSTREETMAP ROUTING · NO API KEY NEEDED';
+}
+
+function bindOsmAutocomplete(inputEl, listEl, onSelect) {
+  if (!inputEl || !listEl) return;
+  let debounceTimer = null;
+  let reqSeq = 0;
+
+  const closeList = () => {
+    listEl.classList.remove('is-open');
+    listEl.innerHTML = '';
+  };
+
+  inputEl.addEventListener('input', () => {
+    // If Google Places Autocomplete is active, defer to Google's dropdown
+    if (state.googleMapsReady) {
+      closeList();
+      return;
+    }
+    const q = inputEl.value.trim();
+    if (q.length < 3 || q.toLowerCase() === 'current gps location') {
+      closeList();
+      return;
+    }
+
+    window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(async () => {
+      const seq = ++reqSeq;
+      const bias = state.originPlace?.latLng || state.latestTelemetry?.position || null;
+      const results = await searchOsmPlaces(q, bias);
+      if (seq !== reqSeq || state.googleMapsReady) return;
+      if (!results.length) {
+        closeList();
+        return;
+      }
+
+      listEl.innerHTML = results
+        .map(
+          (r, idx) => `
+          <button type="button" class="autocomplete-item" data-sugg-idx="${idx}" role="option">
+            <span class="autocomplete-primary">${escapeHtml(r.primary)}</span>
+            ${r.subtitle ? `<span class="autocomplete-sub">${escapeHtml(r.subtitle)}</span>` : ''}
+          </button>
+        `
+        )
+        .join('');
+      listEl.classList.add('is-open');
+
+      listEl.querySelectorAll('.autocomplete-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const picked = results[parseInt(btn.dataset.suggIdx, 10)];
+          if (!picked) return;
+          inputEl.value = picked.label;
+          onSelect(picked);
+          closeList();
+        });
+      });
+    }, 300);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!listEl.contains(e.target) && e.target !== inputEl) {
+      closeList();
+    }
+  });
+}
+
 async function initGooglePlaces(apiKey) {
   if (!apiKey) {
-    els.apiKeyStatus.textContent = 'OPTIONAL FOR DEMO';
+    state.googleMapsReady = false;
+    els.apiKeyStatus.textContent = 'USING FREE OSM';
+    updateRoutingEngineBanner();
     return;
   }
-  els.apiKeyStatus.textContent = 'LOADING PLACES…';
+  els.apiKeyStatus.textContent = 'LOADING GOOGLE…';
   try {
     await loadGoogleMapsJs(apiKey);
     await attachPlacesAutocomplete(els.inputOrigin, apiKey, (place) => {
@@ -515,11 +599,13 @@ async function initGooglePlaces(apiKey) {
       state.destinationPlace = place;
     });
     state.googleMapsReady = true;
-    els.apiKeyStatus.textContent = 'PLACES + ROUTES READY';
+    els.apiKeyStatus.textContent = 'GOOGLE ACTIVE';
+    updateRoutingEngineBanner();
   } catch (err) {
     state.googleMapsReady = false;
-    els.apiKeyStatus.textContent = 'KEY LOAD FAILED';
-    showFormError(err.message);
+    els.apiKeyStatus.textContent = 'USING FREE OSM';
+    updateRoutingEngineBanner();
+    showFormError(`${err.message} (Falling back to free OpenStreetMap routing.)`);
   }
 }
 
@@ -727,6 +813,7 @@ function bindEvents() {
     if (els.inputOrigin.value.trim().toLowerCase() !== 'current gps location') {
       state.originPlace = {
         useCurrentGps: false,
+        latLng: null,
         address: els.inputOrigin.value.trim(),
         label: els.inputOrigin.value.trim(),
       };
@@ -734,15 +821,40 @@ function bindEvents() {
     }
   });
 
+  els.inputDestination.addEventListener('input', () => {
+    if (state.destinationPlace && els.inputDestination.value.trim() !== state.destinationPlace.label) {
+      state.destinationPlace = null;
+    }
+  });
+
+  bindOsmAutocomplete(els.inputOrigin, els.originSuggestions, (picked) => {
+    state.originPlace = {
+      useCurrentGps: false,
+      latLng: picked.latLng,
+      label: picked.label,
+      address: picked.label,
+    };
+    els.gpsOriginBadge.textContent = 'ADDRESS LOCKED';
+  });
+
+  bindOsmAutocomplete(els.inputDestination, els.destinationSuggestions, (picked) => {
+    state.destinationPlace = {
+      latLng: picked.latLng,
+      label: picked.label,
+      address: picked.label,
+    };
+  });
+
   els.btnSaveApiKey.addEventListener('click', async () => {
     const key = saveApiKey(els.inputApiKey.value);
     if (key) {
-      showToast('API KEY SAVED LOCALLY');
+      showToast('GOOGLE API KEY SAVED');
       await initGooglePlaces(key);
     } else {
       state.googleMapsReady = false;
-      els.apiKeyStatus.textContent = 'KEY CLEARED';
-      showToast('API KEY CLEARED');
+      els.apiKeyStatus.textContent = 'USING FREE OSM';
+      updateRoutingEngineBanner();
+      showToast('SWITCHED TO FREE OSM ROUTING');
     }
   });
 
@@ -758,15 +870,10 @@ function bindEvents() {
       return;
     }
 
-    if (!apiKey) {
-      showFormError(
-        'Enter your Google Maps API key (with Places + Routes API enabled) to fetch live routes, or select an instant San Jose practice stage below.'
-      );
-      return;
-    }
-
     els.btnGenerateRoute.disabled = true;
-    els.btnGenerateRoute.textContent = 'Fetching Routes API…';
+    els.btnGenerateRoute.textContent = apiKey
+      ? 'Fetching Google Routes…'
+      : 'Computing Free OSM Route…';
 
     try {
       let originWaypoint = state.originPlace;
@@ -790,20 +897,51 @@ function bindEvents() {
           ? state.destinationPlace
           : { address: destText, label: destText };
 
-      const googleRoute = await fetchGoogleRoute({
-        origin: originWaypoint,
-        destination: destWaypoint,
-        apiKey,
-      });
+      let routePayload;
+      let engineTag;
 
-      const roadbook = parseGoogleRouteToRoadbook(googleRoute, {
+      if (apiKey) {
+        routePayload = await fetchGoogleRoute({
+          origin: originWaypoint,
+          destination: destWaypoint,
+          apiKey,
+        });
+        engineTag = 'GOOGLE';
+      } else {
+        // Free zero-API-key path: Photon/Nominatim geocode + OSRM turn-by-turn driving directions
+        let originCoords = originWaypoint.latLng;
+        let originLabel = originWaypoint.label || els.inputOrigin.value.trim();
+        if (!originCoords) {
+          const geoOrigin = await geocodeOsmAddress(originLabel);
+          originCoords = geoOrigin.latLng;
+          originLabel = geoOrigin.label;
+        }
+
+        let destCoords = destWaypoint.latLng;
+        let destLabel = destWaypoint.label || destText;
+        if (!destCoords) {
+          const geoDest = await geocodeOsmAddress(destText, originCoords);
+          destCoords = geoDest.latLng;
+          destLabel = geoDest.label;
+        }
+
+        originWaypoint = { latLng: originCoords, label: originLabel };
+        routePayload = await fetchOsmRoute({
+          origin: originCoords,
+          destination: destCoords,
+        });
+        destWaypoint.label = destLabel;
+        engineTag = 'FREE OSM';
+      }
+
+      const roadbook = parseGoogleRouteToRoadbook(routePayload, {
         originLabel: originWaypoint.label || els.inputOrigin.value.trim(),
         destinationLabel: destWaypoint.label || destText,
       });
 
       renderRoadbook(roadbook);
       closeRouteSheet();
-      showToast(`ROADBOOK READY · ${roadbook.rows.length} TULIPS`);
+      showToast(`ROADBOOK READY · ${roadbook.rows.length} WAYPOINTS (${engineTag})`);
     } catch (err) {
       showFormError(err.message || 'Failed to compute route.');
     } finally {
@@ -831,6 +969,7 @@ function init() {
   renderDemoPresets();
   bindEvents();
   registerServiceWorker();
+  updateRoutingEngineBanner();
 
   // Restore saved Google Maps API key if present
   const savedKey = getSavedApiKey();
