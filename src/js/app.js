@@ -37,6 +37,7 @@ const els = {
   valOdo: document.getElementById('valOdo'),
   valTargetTotal: document.getElementById('valTargetTotal'),
   valCap: document.getElementById('valCap'),
+  valCapSource: document.getElementById('valCapSource'),
   valSpeed: document.getElementById('valSpeed'),
   valSpeedLimit: document.getElementById('valSpeedLimit'),
   btnTripMinus: document.getElementById('btnTripMinus'),
@@ -311,6 +312,9 @@ function handleTelemetryUpdate(t) {
   els.valTrip.textContent = t.tripKm;
   els.valOdo.textContent = t.totalOdoKm;
   els.valCap.textContent = t.liveCapFormatted;
+  if (els.valCapSource) {
+    els.valCapSource.textContent = (t.capSource || 'deg').toUpperCase();
+  }
   els.valSpeed.textContent = String(t.speedKmh);
 
   if (t.activeRow) {

@@ -17,11 +17,14 @@ import {
 import { DEMO_ROUTES } from '../src/js/demo-routes.js';
 import {
   ACTIVE_ROW_SLOT,
+  GPS_HEADING_MIN_SPEED_KMH,
   RallyCockpit,
   VISIBLE_NOTES,
   WAYPOINT_TRIGGER_METERS,
   computeAnchoredWindowStart,
+  extractCompassHeading,
   scrollRoadbookWindow,
+  smoothHeadingDeg,
 } from '../src/js/cockpit.js';
 import {
   convertOsrmRouteToGoogleSchema,
@@ -305,6 +308,70 @@ test('osm-routing: converts OSRM turn-by-turn steps into FIA roadbook rows witho
   assert.equal(rb.rows[3].shorthand, 'ASS · FINISH');
   assert.equal(rb.rows[3].totalKm, '2.15');
 });
+
+test('compass: extracts Android/iOS heading, smooths wrap-around, and switches MAG <-> GPS at 5 km/h', () => {
+  // Android deviceorientationabsolute: alpha=270 (CCW) -> 90° East clockwise
+  assert.equal(
+    extractCompassHeading({ type: 'deviceorientationabsolute', alpha: 270, absolute: true }, 0),
+    90
+  );
+  // Landscape 90° screen rotation shifts heading by +90°
+  assert.equal(
+    extractCompassHeading({ type: 'deviceorientationabsolute', alpha: 270, absolute: true }, 90),
+    180
+  );
+  // iOS Safari webkitCompassHeading
+  assert.equal(extractCompassHeading({ type: 'deviceorientation', webkitCompassHeading: 142 }, 0), 142);
+  // Non-absolute relative orientation event must be ignored (returns null)
+  assert.equal(extractCompassHeading({ type: 'deviceorientation', alpha: 100, absolute: false }, 0), null);
+
+  // Circular smoothing across 358° -> 2° stays near 0° (never jumps to 180°)
+  const smoothed = smoothHeadingDeg(358, 2, 0.5);
+  assert.equal(Math.round(smoothed) % 360, 0);
+
+  // Hybrid CAP switching inside RallyCockpit
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: DEMO_ROUTES[0].name });
+  const cockpit = new RallyCockpit({});
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+  cockpit.mode = 'gps';
+  cockpit.speedKmh = 0;
+
+  // Stationary (< 5 km/h): magnetometer drives CAP
+  assert.equal(GPS_HEADING_MIN_SPEED_KMH, 5);
+  cockpit.processCompassEvent({ type: 'deviceorientationabsolute', alpha: 180, absolute: true }, 0);
+  assert.equal(cockpit.liveCap, 180);
+  assert.equal(cockpit.capSource, 'mag');
+
+  // Rolling >= 5 km/h: GPS heading takes over cleanly
+  cockpit.processPositionFix({
+    lat: 37.3210,
+    lng: -121.9478,
+    heading: 275,
+    speedKmh: 38,
+    accuracy: 5,
+    timestamp: 1000,
+  });
+  assert.equal(cockpit.liveCap, 275);
+  assert.equal(cockpit.capSource, 'gps');
+
+  // Magnetometer events while rolling >= 5 km/h must NOT overwrite GPS heading
+  cockpit.processCompassEvent({ type: 'deviceorientationabsolute', alpha: 90, absolute: true }, 0);
+  assert.equal(cockpit.liveCap, 275);
+  assert.equal(cockpit.capSource, 'gps');
+
+  // Coming back to a stop (0 km/h): seamlessly switches back to magnetometer compass
+  cockpit.processPositionFix({
+    lat: 37.3210,
+    lng: -121.9478,
+    heading: null,
+    speedKmh: 0,
+    accuracy: 5,
+    timestamp: 3000,
+  });
+  assert.equal(cockpit.capSource, 'mag');
+});
+
 
 
 

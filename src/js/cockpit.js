@@ -22,6 +22,38 @@ import {
 export const WAYPOINT_TRIGGER_METERS = 40;
 export const VISIBLE_NOTES = 4;
 export const ACTIVE_ROW_SLOT = 1; // 2nd visible row (0-indexed)
+export const GPS_HEADING_MIN_SPEED_KMH = 5; // Switch from magnetometer compass to GPS COG at >= 5 km/h
+
+/**
+ * Extract true clockwise compass heading (0–359°) from a DeviceOrientationEvent.
+ * - Uses iOS `webkitCompassHeading` when present.
+ * - Uses Android Chrome `deviceorientationabsolute` (or `absolute === true`) `alpha`,
+ *   adjusted for screen orientation angle (portrait/landscape).
+ * Returns null if the event does not carry an absolute compass heading.
+ */
+export function extractCompassHeading(event, screenAngle = 0) {
+  if (!event) return null;
+  if (typeof event.webkitCompassHeading === 'number' && !Number.isNaN(event.webkitCompassHeading)) {
+    return ((event.webkitCompassHeading % 360) + 360) % 360;
+  }
+  const isAbsolute = event.type === 'deviceorientationabsolute' || event.absolute === true;
+  if (isAbsolute && typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
+    const raw = (360 - event.alpha + Number(screenAngle || 0)) % 360;
+    return (raw + 360) % 360;
+  }
+  return null;
+}
+
+/**
+ * Circular exponential moving average for compass headings (handles 359° <-> 001° wrap smoothly).
+ */
+export function smoothHeadingDeg(prevDeg, nextDeg, alpha = 0.28) {
+  if (prevDeg === null || prevDeg === undefined || Number.isNaN(prevDeg)) {
+    return ((nextDeg % 360) + 360) % 360;
+  }
+  const delta = angleDeltaDeg(prevDeg, nextDeg);
+  return ((prevDeg + delta * alpha) % 360 + 360) % 360;
+}
 
 /**
  * Compute windowStart so the active upcoming note sits on the 2nd visible row (index 1),
@@ -56,6 +88,7 @@ export class RallyCockpit {
     this.totalOdoMeters = 0;
     this.tripMeters = 0;
     this.liveCap = null;
+    this.capSource = 'deg'; // 'deg' | 'mag' | 'gps'
     this.speedKmh = 0;
     this.position = null;
     this.accuracyMeters = null;
@@ -71,6 +104,10 @@ export class RallyCockpit {
     this._audioCtx = null;
     this._soundEnabled = true;
     this._wakeLock = null;
+    this._compassCap = null;
+    this._compassActive = false;
+    this._lastCompassEmitMs = 0;
+    this._boundCompassHandler = (ev) => this.processCompassEvent(ev);
   }
 
   loadRoadbook(roadbook) {
@@ -179,7 +216,8 @@ export class RallyCockpit {
     this._lastFix = null;
     this._requestWakeLock();
     this._setupMediaSession();
-    this.onStatus({ type: 'gps', message: 'GPS ACTIVE · ACQUIRING HIGH-ACCURACY FIX' });
+    this._startCompass();
+    this.onStatus({ type: 'gps', message: 'GPS + COMPASS ACTIVE · ACQUIRING FIX' });
 
     this._watchId = navigator.geolocation.watchPosition(
       (pos) => {
@@ -304,9 +342,85 @@ export class RallyCockpit {
       window.clearInterval(this._simTimer);
       this._simTimer = null;
     }
+    this._stopCompass();
     this.mode = 'idle';
+    this.capSource = 'deg';
     this._releaseWakeLock();
     this._emitTelemetry();
+  }
+
+  /**
+   * Attach absolute magnetometer compass listeners (Android Chrome `deviceorientationabsolute`,
+   * iOS Safari `deviceorientation` with `webkitCompassHeading`).
+   */
+  _startCompass() {
+    if (typeof window === 'undefined' || this._compassActive) return;
+
+    const attach = () => {
+      if (this._compassActive || this.mode !== 'gps') return;
+      this._compassActive = true;
+      window.addEventListener('deviceorientationabsolute', this._boundCompassHandler, true);
+      window.addEventListener('deviceorientation', this._boundCompassHandler, true);
+    };
+
+    // iOS 13+ requires explicit permission requested inside a user tap gesture
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function'
+    ) {
+      DeviceOrientationEvent.requestPermission()
+        .then((res) => {
+          if (res === 'granted') attach();
+        })
+        .catch(() => {
+          // Permission denied or unsupported — GPS heading still works once rolling
+        });
+    } else {
+      attach();
+    }
+  }
+
+  _stopCompass() {
+    if (typeof window !== 'undefined' && this._compassActive) {
+      window.removeEventListener('deviceorientationabsolute', this._boundCompassHandler, true);
+      window.removeEventListener('deviceorientation', this._boundCompassHandler, true);
+    }
+    this._compassActive = false;
+    this._compassCap = null;
+  }
+
+  /**
+   * Handle magnetometer compass orientation events.
+   * Only drives `liveCap` while stationary / slow (< GPS_HEADING_MIN_SPEED_KMH) in GPS mode;
+   * automatically yields to GPS Course Over Ground once rolling >= 5 km/h.
+   */
+  processCompassEvent(event, screenAngleOverride = null) {
+    if (this.mode !== 'gps') return;
+
+    const screenAngle =
+      screenAngleOverride !== null
+        ? screenAngleOverride
+        : typeof screen !== 'undefined' && screen.orientation
+        ? screen.orientation.angle || 0
+        : typeof window !== 'undefined'
+        ? window.orientation || 0
+        : 0;
+
+    const heading = extractCompassHeading(event, screenAngle);
+    if (heading === null) return;
+
+    this._compassCap = smoothHeadingDeg(this._compassCap, heading);
+
+    if (this.speedKmh < GPS_HEADING_MIN_SPEED_KMH) {
+      this.liveCap = Math.round(this._compassCap) % 360;
+      this.capSource = 'mag';
+
+      const now = Date.now();
+      if (now - this._lastCompassEmitMs >= 100) {
+        this._lastCompassEmitMs = now;
+        this._emitTelemetry();
+      }
+    }
   }
 
   /**
@@ -333,19 +447,34 @@ export class RallyCockpit {
       this.tripMeters += deltaM;
     }
 
-    // Heading: prefer sensor heading, else derive from consecutive positions
-    if (fix.heading !== null && fix.heading !== undefined) {
-      this.liveCap = ((Math.round(fix.heading) % 360) + 360) % 360;
-    } else if (prev && deltaM >= 3) {
-      this.liveCap = bearingDeg(prev, pos);
-    }
-
-    // Speed km/h
+    // Speed km/h (computed first so hybrid CAP logic knows if we are rolling or stopped)
     if (fix.speedKmh !== null && fix.speedKmh !== undefined) {
       this.speedKmh = Math.round(fix.speedKmh);
     } else if (prev && deltaM > 0) {
       const dtSec = Math.max(0.2, (fix.timestamp - prev.timestamp) / 1000);
       this.speedKmh = Math.round((deltaM / dtSec) * 3.6);
+    } else if (prev) {
+      this.speedKmh = 0;
+    }
+
+    // Hybrid CAP Heading:
+    // - Rolling >= 5 km/h (or Sim mode): prefer GPS Course Over Ground (immune to car steel interference)
+    // - Stationary / slow < 5 km/h: prefer magnetometer compass when available
+    const rolling = this.mode === 'sim' || this.speedKmh >= GPS_HEADING_MIN_SPEED_KMH;
+    if (rolling) {
+      if (fix.heading !== null && fix.heading !== undefined) {
+        this.liveCap = ((Math.round(fix.heading) % 360) + 360) % 360;
+        this.capSource = 'gps';
+      } else if (prev && deltaM >= 3) {
+        this.liveCap = bearingDeg(prev, pos);
+        this.capSource = 'gps';
+      }
+    } else if (this._compassCap !== null) {
+      this.liveCap = Math.round(this._compassCap) % 360;
+      this.capSource = 'mag';
+    } else if (fix.heading !== null && fix.heading !== undefined) {
+      this.liveCap = ((Math.round(fix.heading) % 360) + 360) % 360;
+      this.capSource = 'gps';
     }
 
     this.position = pos;
@@ -497,6 +626,7 @@ export class RallyCockpit {
       tripKm: formatKm(this.tripMeters),
       liveCap: this.liveCap,
       liveCapFormatted: formatCap(this.liveCap),
+      capSource: this.capSource,
       targetCap,
       targetCapFormatted: formatCap(targetCap),
       capDelta,

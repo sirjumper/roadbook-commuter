@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roadbook-commuter-v2';
+const CACHE_NAME = 'roadbook-commuter-v3';
 const APP_SHELL = [
   './',
   './index.html',
