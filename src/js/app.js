@@ -277,6 +277,7 @@ function syncRoadbookViewport(instant = false) {
     state.rowHeight = viewportH / VISIBLE_NOTES;
     scrollEl.style.setProperty('--rb-row-h', `${state.rowHeight}px`);
     scrollEl.classList.toggle('is-compact', state.rowHeight < 96);
+    scrollEl.classList.toggle('is-ultra-compact', state.rowHeight < 68);
   }
 
   if (instant) {
@@ -674,7 +675,7 @@ function bindKeyboardAndMediaKeys() {
       case 'r':
         e.preventDefault();
         cockpit.resetTrip();
-        showToast('TRIPMETER RESET · 0.00 KM');
+        showToast('PARTIAL RESET · 0.00 KM');
         break;
       case 'm':
       case 'M':
@@ -771,7 +772,7 @@ function bindEvents() {
   els.btnTripMinus.addEventListener('click', () => cockpit.adjustTripKm(-0.01));
   els.btnTripReset.addEventListener('click', () => {
     cockpit.resetTrip();
-    showToast('TRIPMETER RESET · 0.00 KM');
+    showToast('PARTIAL RESET · 0.00 KM');
   });
   els.btnOdoSync.addEventListener('click', () => {
     cockpit.syncOdoToActive();

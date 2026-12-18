@@ -195,16 +195,16 @@ input {
   background: var(--rally-yellow-dim);
 }
 
-.icon-btn--active {
-  background: #14532d;
-  border-color: #22c55e;
-  color: #dcfce7;
-}
-
 .icon-btn--sim {
   background: #1e3a5f;
   border-color: #3b82f6;
   color: #dbeafe;
+}
+
+.icon-btn--active {
+  background: #14532d;
+  border-color: #22c55e;
+  color: #dcfce7;
 }
 
 /* ==========================================================================
@@ -219,7 +219,7 @@ input {
 
 .telemetry-grid {
   display: grid;
-  grid-template-columns: 1.3fr 1.15fr 0.85fr 0.8fr;
+  grid-template-columns: 1.22fr 1.1fr 0.98fr 0.82fr;
   gap: 6px;
 }
 
@@ -230,7 +230,7 @@ input {
   padding: 5px 7px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   min-width: 0;
 }
 
@@ -249,31 +249,33 @@ input {
   font-family: var(--font-display);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--bezel-muted);
+  white-space: nowrap;
 }
 
 .inst-unit {
   font-family: var(--font-mono);
   font-size: 9px;
   color: var(--bezel-muted);
+  white-space: nowrap;
 }
 
 .inst-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 800;
-  font-size: 23px;
-  line-height: 1.1;
+  font-size: 22px;
+  line-height: 1.12;
   letter-spacing: -0.03em;
   color: var(--bezel-text);
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .inst-value--trip {
   color: var(--rally-yellow);
-  font-size: 25px;
+  font-size: 24px;
 }
 
 .inst-value--cap {
@@ -293,7 +295,8 @@ input {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--bezel-muted);
-  margin-top: 2px;
+  margin-top: auto;
+  padding-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -385,6 +388,13 @@ input {
   flex-shrink: 0;
 }
 
+.status-strip > div:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .status-dot {
   display: inline-block;
   width: 7px;
@@ -410,6 +420,7 @@ input {
 .glance-pill {
   color: var(--rally-yellow);
   font-weight: 700;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -538,11 +549,22 @@ input {
   padding: 4px 5px 4px 8px;
 }
 
+.roadbook-scroll.is-compact .rb-col-tulip {
+  padding: 17px 4px 2px;
+}
+
+.roadbook-scroll.is-compact .rb-cap-badge {
+  top: 3px;
+  left: 3px;
+  font-size: 9px;
+  padding: 1px 4px;
+}
+
 .roadbook-scroll.is-compact .tulip-svg {
-  width: calc(var(--rb-row-h, 76px) - 10px);
-  height: calc(var(--rb-row-h, 76px) - 10px);
-  max-width: 72px;
-  max-height: 72px;
+  width: calc(var(--rb-row-h, 76px) - 21px);
+  height: calc(var(--rb-row-h, 76px) - 21px);
+  max-width: 66px;
+  max-height: 66px;
 }
 
 .roadbook-scroll.is-compact .rb-col-notes {
@@ -573,6 +595,78 @@ input {
   height: 20px;
   font-size: 10px;
   padding: 0 4px;
+}
+
+/* Ultra-compact 4-note density when Safety Fallback Map is open in phone landscape (< 68px/row) */
+.roadbook-scroll.is-ultra-compact .rb-col-dist {
+  padding: 2px 5px 2px 7px;
+  justify-content: center;
+  gap: 1px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-box-num {
+  min-width: 18px;
+  height: 14px;
+  font-size: 9px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-active-tag {
+  font-size: 9px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-total-km {
+  font-size: 15px;
+  line-height: 1;
+  margin: 0;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-partial-wrap {
+  border-top: none;
+  padding-top: 0;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-partial-label,
+.roadbook-scroll.is-ultra-compact .rb-partial-km {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-col-tulip {
+  padding: 2px 4px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-cap-badge {
+  position: static;
+  font-size: 8.5px;
+  padding: 1px 3px;
+}
+
+.roadbook-scroll.is-ultra-compact .tulip-svg {
+  width: calc(var(--rb-row-h, 52px) - 6px);
+  height: calc(var(--rb-row-h, 52px) - 6px);
+  max-width: 48px;
+  max-height: 48px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-col-notes {
+  padding: 3px 8px;
+  justify-content: center;
+  gap: 1px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-shorthand {
+  font-size: 15px;
+}
+
+.roadbook-scroll.is-ultra-compact .rb-road-name {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .slot-toggle-btn {

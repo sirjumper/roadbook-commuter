@@ -97,6 +97,7 @@ export class RallyCockpit {
     // Internals
     this._watchId = null;
     this._lastFix = null;
+    this._lastOdoFix = null;
     this._simTimer = null;
     this._simDistanceMeters = 0;
     this._simSpeedMultiplier = 2;
@@ -123,6 +124,7 @@ export class RallyCockpit {
     this._simDistanceMeters = 0;
     this._simPaused = false;
     this._lastFix = null;
+    this._lastOdoFix = null;
 
     for (const row of roadbook.rows) {
       row.passed = row.index === 0;
@@ -214,6 +216,7 @@ export class RallyCockpit {
     this.stop();
     this.mode = 'gps';
     this._lastFix = null;
+    this._lastOdoFix = null;
     this._requestWakeLock();
     this._setupMediaSession();
     this._startCompass();
@@ -257,6 +260,7 @@ export class RallyCockpit {
     this._simSpeedMultiplier = speedMultiplier;
     this._simPaused = false;
     this._lastFix = null;
+    this._lastOdoFix = null;
     this._requestWakeLock();
     this._setupMediaSession();
 
@@ -428,17 +432,39 @@ export class RallyCockpit {
    */
   processPositionFix(fix) {
     const prev = this._lastFix;
+    const odoPrev = this._lastOdoFix;
     const pos = { lat: fix.lat, lng: fix.lng };
 
     let deltaM = 0;
+    let isTeleport = false;
     if (typeof fix.forcedStepMeters === 'number') {
       deltaM = fix.forcedStepMeters;
-    } else if (prev) {
-      const rawDist = haversineMeters(prev, pos);
-      const dtSec = Math.max(0.1, (fix.timestamp - prev.timestamp) / 1000);
-      // Filter stationary GPS drift (< 2.5m) and impossible teleports (> 75 m/s)
-      if (rawDist >= 2.5 && rawDist / dtSec < 75) {
-        deltaM = rawDist;
+      this._lastOdoFix = { ...pos, timestamp: fix.timestamp };
+    } else if (!odoPrev) {
+      // Anchor first GPS fix without adding phantom distance
+      this._lastOdoFix = { ...pos, timestamp: fix.timestamp };
+    } else {
+      const rawDist = haversineMeters(odoPrev, pos);
+      const dtSec = Math.max(0.1, (fix.timestamp - odoPrev.timestamp) / 1000);
+      const instDist = prev ? haversineMeters(prev, pos) : rawDist;
+      const instDtSec = prev ? Math.max(0.1, (fix.timestamp - prev.timestamp) / 1000) : dtSec;
+      const reportedStationary =
+        fix.speedKmh !== null && fix.speedKmh !== undefined && fix.speedKmh < 1.5;
+
+      // Reject impossible GPS teleports (> 75 m/s = 270 km/h) using both instantaneous
+      // and anchored velocity so sitting at a red light for 60s never weakens teleport gating.
+      if (instDist / instDtSec >= 75 || rawDist / dtSec >= 75) {
+        isTeleport = true;
+      } else {
+        // Filter stationary red-light GPS jitter: _lastOdoFix only advances on accepted steps
+        // so ±1.5m noise around a stop line never walks ODO or Partial forward.
+        const minStepM = reportedStationary
+          ? Math.max(15, Number(fix.accuracy || 0) * 1.5)
+          : 2.5;
+        if (rawDist >= minStepM) {
+          deltaM = rawDist;
+          this._lastOdoFix = { ...pos, timestamp: fix.timestamp };
+        }
       }
     }
 
@@ -450,8 +476,8 @@ export class RallyCockpit {
     // Speed km/h (computed first so hybrid CAP logic knows if we are rolling or stopped)
     if (fix.speedKmh !== null && fix.speedKmh !== undefined) {
       this.speedKmh = Math.round(fix.speedKmh);
-    } else if (prev && deltaM > 0) {
-      const dtSec = Math.max(0.2, (fix.timestamp - prev.timestamp) / 1000);
+    } else if (odoPrev && deltaM > 0) {
+      const dtSec = Math.max(0.2, (fix.timestamp - odoPrev.timestamp) / 1000);
       this.speedKmh = Math.round((deltaM / dtSec) * 3.6);
     } else if (prev) {
       this.speedKmh = 0;
@@ -465,8 +491,8 @@ export class RallyCockpit {
       if (fix.heading !== null && fix.heading !== undefined) {
         this.liveCap = ((Math.round(fix.heading) % 360) + 360) % 360;
         this.capSource = 'gps';
-      } else if (prev && deltaM >= 3) {
-        this.liveCap = bearingDeg(prev, pos);
+      } else if (odoPrev && deltaM >= 3) {
+        this.liveCap = bearingDeg(odoPrev, pos);
         this.capSource = 'gps';
       }
     } else if (this._compassCap !== null) {
@@ -477,9 +503,15 @@ export class RallyCockpit {
       this.capSource = 'gps';
     }
 
-    this.position = pos;
-    this.accuracyMeters = fix.accuracy ?? null;
-    this._lastFix = { ...pos, timestamp: fix.timestamp };
+    const highConfidenceFix =
+      fix.accuracy === null || fix.accuracy === undefined || fix.accuracy <= 25;
+    if (!isTeleport || highConfidenceFix) {
+      this.position = pos;
+      this.accuracyMeters = fix.accuracy ?? null;
+    }
+    if (!isTeleport) {
+      this._lastFix = { ...pos, timestamp: fix.timestamp };
+    }
 
     // Check 40m waypoint auto-advance trigger
     this._recomputeWaypointDistance();
