@@ -10,6 +10,7 @@
  */
 
 import {
+  METERS_PER_MILE,
   angleDeltaDeg,
   bearingDeg,
   formatCap,
@@ -104,6 +105,7 @@ export class RallyCockpit {
     this._simPaused = false;
     this._audioCtx = null;
     this._soundEnabled = true;
+    this.navMode = 'standard'; // 'casual' | 'standard' | 'fim'
     this.pureFimMode = false;
     this._wakeLock = null;
     this._compassCap = null;
@@ -140,20 +142,37 @@ export class RallyCockpit {
     this._soundEnabled = Boolean(enabled);
   }
 
+  _simStatusMessage() {
+    if (this.navMode === 'fim') {
+      return `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`;
+    }
+    if (this.navMode === 'casual') {
+      return `SIM DRIVING (${this._simSpeedMultiplier}x) · CASUAL ASSIST`;
+    }
+    return `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`;
+  }
+
+  /**
+   * Set Navigation Difficulty Mode:
+   *  - 'casual':   40m auto-advance + P1 approach bar + P2 lookahead auto-catch + P7 CAP cue
+   *  - 'standard': 40m auto-advance + WPT countdown (classic rally practice)
+   *  - 'fim':      Hardcore Pure FIM (no WPT countdown, no auto-advance, manual Partial reset)
+   */
+  setNavMode(mode) {
+    const valid = mode === 'casual' || mode === 'fim' ? mode : 'standard';
+    this.navMode = valid;
+    this.pureFimMode = valid === 'fim';
+    if (this.mode === 'sim' && !this._simPaused) {
+      this.onStatus({ type: 'sim', message: this._simStatusMessage() });
+    }
+    this._emitTelemetry();
+  }
+
   /**
    * Toggle Hardcore / Pure FIM Mode (disables 40m GPS auto-advance & automatic Partial reset).
    */
   setPureFimMode(enabled) {
-    this.pureFimMode = Boolean(enabled);
-    if (this.mode === 'sim' && !this._simPaused) {
-      this.onStatus({
-        type: 'sim',
-        message: this.pureFimMode
-          ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
-          : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
-      });
-    }
-    this._emitTelemetry();
+    this.setNavMode(enabled ? 'fim' : 'standard');
   }
 
   /**
@@ -167,12 +186,31 @@ export class RallyCockpit {
   }
 
   /**
+   * Adjust partial tripmeter and total odo by delta in active display units ('km' or 'mi').
+   */
+  adjustTripUnits(deltaUnits, units = 'km') {
+    const factor = units === 'mi' ? METERS_PER_MILE : 1000;
+    const deltaMeters = deltaUnits * factor;
+    this.tripMeters = Math.max(0, this.tripMeters + deltaMeters);
+    this.totalOdoMeters = Math.max(0, this.totalOdoMeters + deltaMeters);
+    this._emitTelemetry();
+  }
+
+  /**
    * Directly dial Total Odo to an exact kilometer reading (ICO/RNS detour recovery).
    */
   setTotalOdoKm(km, resetPartial = false) {
-    const val = Number(km);
+    return this.setTotalOdoUnits(km, 'km', resetPartial);
+  }
+
+  /**
+   * Directly dial Total Odo in active display units ('km' or 'mi').
+   */
+  setTotalOdoUnits(value, units = 'km', resetPartial = false) {
+    const val = Number(value);
     if (!Number.isFinite(val) || val < 0) return false;
-    this.totalOdoMeters = Math.max(0, Math.round(val * 1000));
+    const factor = units === 'mi' ? METERS_PER_MILE : 1000;
+    this.totalOdoMeters = Math.max(0, Math.round(val * factor));
     if (resetPartial) {
       this.tripMeters = 0;
     }
@@ -307,9 +345,7 @@ export class RallyCockpit {
 
     this.onStatus({
       type: 'sim',
-      message: this.pureFimMode
-        ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
-        : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+      message: this._simStatusMessage(),
     });
 
     const tickMs = 200;
@@ -354,9 +390,7 @@ export class RallyCockpit {
     if (this.mode === 'sim' && !this._simPaused) {
       this.onStatus({
         type: 'sim',
-        message: this.pureFimMode
-          ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
-          : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+        message: this._simStatusMessage(),
       });
     }
   }
@@ -368,9 +402,7 @@ export class RallyCockpit {
       type: 'sim',
       message: this._simPaused
         ? 'SIM PAUSED · PRESS SPACE OR PLAY'
-        : this.pureFimMode
-        ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
-        : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+        : this._simStatusMessage(),
     });
     this._emitTelemetry();
   }
@@ -553,13 +585,12 @@ export class RallyCockpit {
 
     // Check 40m waypoint auto-advance trigger (disabled in Hardcore / Pure FIM Mode)
     this._recomputeWaypointDistance();
-    if (
-      !this.pureFimMode &&
-      this.roadbook &&
-      this.distToWaypoint !== null &&
-      this.distToWaypoint <= WAYPOINT_TRIGGER_METERS
-    ) {
-      this._captureCurrentWaypoint();
+    if (!this.pureFimMode && this.roadbook) {
+      if (this.distToWaypoint !== null && this.distToWaypoint <= WAYPOINT_TRIGGER_METERS) {
+        this._captureCurrentWaypoint();
+      } else if (this.navMode === 'casual') {
+        this._tryLookaheadAutoCatch();
+      }
     }
 
     this._emitTelemetry();
@@ -578,6 +609,41 @@ export class RallyCockpit {
     this.distToWaypoint = Math.round(haversineMeters(this.position, targetRow.waypoint));
   }
 
+  /**
+   * P2 Smart Lookahead Auto-Catch (Casual Mode only):
+   * If a driver misses the active waypoint laterally (>40m) and passes within 40m of
+   * activeIndex + 1 or activeIndex + 2, automatically recover onto the upcoming tulip.
+   */
+  _tryLookaheadAutoCatch() {
+    if (!this.roadbook || !this.position) return false;
+    const rows = this.roadbook.rows;
+    const maxLookahead = Math.min(rows.length - 1, this.activeIndex + 2);
+    for (let idx = this.activeIndex + 1; idx <= maxLookahead; idx++) {
+      const candidate = rows[idx];
+      if (!candidate?.waypoint || candidate.passed) continue;
+      const dist = haversineMeters(this.position, candidate.waypoint);
+      if (dist <= WAYPOINT_TRIGGER_METERS) {
+        const skippedCount = idx - this.activeIndex;
+        for (let k = this.activeIndex; k <= idx; k++) {
+          rows[k].passed = true;
+        }
+        this._playAdvanceBeep(candidate.maneuver === 'ARRIVE');
+        this.onWaypointCaptured(candidate, { autoCatch: true, skippedCount });
+        this.tripMeters = 0;
+
+        if (idx < rows.length - 1) {
+          this.activeIndex = idx + 1;
+        } else {
+          this.activeIndex = idx;
+        }
+        this._recomputeWaypointDistance();
+        this.onActiveRowChange(this.activeIndex, { reason: 'auto-catch' });
+        return true;
+      }
+    }
+    return false;
+  }
+
   _captureCurrentWaypoint() {
     if (!this.roadbook) return;
     const row = this.roadbook.rows[this.activeIndex];
@@ -585,7 +651,7 @@ export class RallyCockpit {
 
     row.passed = true;
     this._playAdvanceBeep(row.maneuver === 'ARRIVE');
-    this.onWaypointCaptured(row);
+    this.onWaypointCaptured(row, { autoCatch: false, skippedCount: 0 });
 
     // Reset partial tripmeter at each captured tulip!
     this.tripMeters = 0;
@@ -681,14 +747,21 @@ export class RallyCockpit {
 
   _emitTelemetry() {
     const activeRow = this.roadbook?.rows?.[this.activeIndex] || null;
+    const prevRow = this.roadbook?.rows?.[Math.max(0, this.activeIndex - 1)] || null;
     const targetCap = activeRow ? activeRow.outCap : null;
+    const legCap = prevRow ? prevRow.outCap : targetCap;
     const capDelta =
       this.liveCap !== null && targetCap !== null
         ? angleDeltaDeg(this.liveCap, targetCap)
         : null;
+    const legCapDelta =
+      this.liveCap !== null && legCap !== null
+        ? angleDeltaDeg(this.liveCap, legCap)
+        : null;
 
     this.onTelemetry({
       mode: this.mode,
+      navMode: this.navMode,
       pureFimMode: this.pureFimMode,
       simPaused: this._simPaused,
       simSpeedMultiplier: this._simSpeedMultiplier,
@@ -702,6 +775,8 @@ export class RallyCockpit {
       targetCap,
       targetCapFormatted: formatCap(targetCap),
       capDelta,
+      legCap,
+      legCapDelta,
       speedKmh: this.speedKmh,
       speedLimitKmh: activeRow?.speedLimitKmh || null,
       position: this.position,

@@ -11,9 +11,13 @@ import assert from 'node:assert/strict';
 import {
   angleDeltaDeg,
   bearingDeg,
+  convertSpeed,
   encodePolyline,
   formatCap,
+  formatDistance,
   formatKm,
+  formatShortDistance,
+  formatSpeedLimit,
   haversineMeters,
   polylineLengthMeters,
   sampleAlongPolyline,
@@ -372,4 +376,74 @@ test('sim: Hardcore FIM Pure mode disables 40m auto-advance & automatic Partial 
   assert.equal(cockpit.totalOdoMeters, 12800);
   assert.equal(cockpit.tripMeters, 50);
 });
+
+test('sim: Casual Mode P2 Smart Lookahead Auto-Catch recovers missed waypoint and emits P7 legCapDelta', () => {
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Casual Auto-Catch Test' });
+  const events = [];
+  let lastTelem = null;
+  const cockpit = new RallyCockpit({
+    onTelemetry: (t) => {
+      lastTelem = t;
+    },
+    onWaypointCaptured: (row, meta) => events.push({ index: row.index, autoCatch: Boolean(meta?.autoCatch) }),
+  });
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+  cockpit.setNavMode('casual');
+  cockpit.mode = 'gps';
+
+  // Confirm legCap aligns with Row 0 outgoing CAP (000° north on Olin Ave)
+  cockpit.processPositionFix({
+    lat: rb.rows[0].waypoint.lat,
+    lng: rb.rows[0].waypoint.lng,
+    heading: 12,
+    speedKmh: 40,
+    accuracy: 5,
+    timestamp: 1000,
+  });
+  assert.equal(lastTelem.navMode, 'casual');
+  assert.equal(lastTelem.legCap, rb.rows[0].outCap);
+  assert.ok(Math.abs(lastTelem.legCapDelta) <= 15, 'Heading 012° on 000° leg must be within ±15°');
+
+  // Completely miss Waypoint 02 (index 1) and drive straight into Waypoint 03 (index 2)!
+  const wpt2 = rb.rows[2].waypoint;
+  cockpit.processPositionFix({
+    lat: wpt2.lat,
+    lng: wpt2.lng,
+    heading: 90,
+    speedKmh: 55,
+    accuracy: 5,
+    timestamp: 60_000,
+  });
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].index, 2, 'Casual auto-catch must capture lookahead Waypoint 03');
+  assert.equal(events[0].autoCatch, true, 'Capture metadata must flag autoCatch=true');
+  assert.equal(cockpit.activeIndex, 3, 'Active waypoint must advance onto Waypoint 04');
+  assert.equal(cockpit.tripMeters, 0, 'Partial must reset to 0 on auto-catch');
+  assert.equal(rb.rows[1].passed, true, 'Skipped Waypoint 02 must be marked passed');
+});
+
+test('sim: P4 Units Toggle converts KM/MI distances, KM/H/MPH speeds, short countdowns, and unit-aware ICO ODO', () => {
+  assert.equal(formatDistance(1609.344, 'mi'), '1.00');
+  assert.equal(formatDistance(1000, 'km'), '1.00');
+  assert.equal(convertSpeed(100, 'mi'), 62);
+  assert.equal(formatSpeedLimit(105, 'mi'), 65);
+  assert.equal(formatSpeedLimit(55, 'mi'), 35);
+  assert.equal(formatShortDistance(100, 'mi'), '328ft');
+  assert.equal(formatShortDistance(805, 'mi'), '0.50mi');
+  assert.equal(formatShortDistance(289, 'km'), '289m');
+
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Units Test' });
+  const cockpit = new RallyCockpit({});
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+
+  cockpit.adjustTripUnits(0.1, 'mi');
+  assert.equal(formatDistance(cockpit.totalOdoMeters, 'mi'), '0.10');
+  cockpit.setTotalOdoUnits(2.5, 'mi', true);
+  assert.equal(formatDistance(cockpit.totalOdoMeters, 'mi'), '2.50');
+  assert.equal(cockpit.tripMeters, 0);
+});
+
 

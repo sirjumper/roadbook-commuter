@@ -5,6 +5,13 @@
  */
 
 import { DEMO_ROUTES } from './demo-routes.js';
+import {
+  METERS_PER_MILE,
+  convertSpeed,
+  formatDistance,
+  formatShortDistance,
+  formatSpeedLimit,
+} from './geo.js';
 import { parseGoogleRouteToRoadbook } from './roadbook-parser.js';
 import {
   fetchOsmRoute,
@@ -34,6 +41,12 @@ const els = {
   btnStartSim: document.getElementById('btnStartSim'),
   btnOpenRoute: document.getElementById('btnOpenRoute'),
   odoCell: document.getElementById('odoCell'),
+  unitOdo: document.getElementById('unitOdo'),
+  unitPartial: document.getElementById('unitPartial'),
+  unitSpeed: document.getElementById('unitSpeed'),
+  capCell: document.getElementById('capCell'),
+  capAlignCue: document.getElementById('capAlignCue'),
+  colDistHeader: document.getElementById('colDistHeader'),
   valTrip: document.getElementById('valTrip'),
   valOdo: document.getElementById('valOdo'),
   valTargetTotal: document.getElementById('valTargetTotal'),
@@ -79,8 +92,12 @@ const els = {
   gpsOriginBadge: document.getElementById('gpsOriginBadge'),
   apiKeyStatus: document.getElementById('apiKeyStatus'),
   routeFormError: document.getElementById('routeFormError'),
-  toggleFimPure: document.getElementById('toggleFimPure'),
-  toggleFimPureSub: document.getElementById('toggleFimPureSub'),
+  btnModeCasual: document.getElementById('btnModeCasual'),
+  btnModeStandard: document.getElementById('btnModeStandard'),
+  btnModeFim: document.getElementById('btnModeFim'),
+  navModeDesc: document.getElementById('navModeDesc'),
+  toggleUnits: document.getElementById('toggleUnits'),
+  toggleUnitsSub: document.getElementById('toggleUnitsSub'),
   toggleNightMode: document.getElementById('toggleNightMode'),
   toggleNightModeSub: document.getElementById('toggleNightModeSub'),
   toggleFimColors: document.getElementById('toggleFimColors'),
@@ -94,6 +111,8 @@ const els = {
   savedStagesList: document.getElementById('savedStagesList'),
   presetList: document.getElementById('presetList'),
   odoDialog: document.getElementById('odoDialog'),
+  odoDialogTitle: document.getElementById('odoDialogTitle'),
+  odoResetPartialLabel: document.getElementById('odoResetPartialLabel'),
   btnCloseOdoDialog: document.getElementById('btnCloseOdoDialog'),
   odoDialForm: document.getElementById('odoDialForm'),
   inputOdoKm: document.getElementById('inputOdoKm'),
@@ -104,6 +123,12 @@ const els = {
 const PREFS_STORAGE_KEY = 'roadbook_commuter_prefs_v1';
 const SAVED_STAGES_KEY = 'roadbook_commuter_saved_stages_v1';
 const MAX_SAVED_STAGES = 8;
+
+const NAV_MODE_DESCRIPTIONS = {
+  casual: 'Commute Assist: Row 2 approach bar (250m→40m), missed-waypoint auto-catch, and Live CAP cue.',
+  standard: 'Classic rally practice: 40m waypoint auto-advance and WPT distance countdown.',
+  fim: 'Hardcore FIM Pure: hides WPT countdown and disables auto-advance — 100% manual nav.',
+};
 
 // App State
 const state = {
@@ -122,7 +147,8 @@ const state = {
   windowStart: 0,
   rowHeight: 110,
   prefs: {
-    fimPure: false,
+    navMode: 'standard', // 'casual' | 'standard' | 'fim'
+    units: 'km', // 'km' | 'mi'
     nightMode: false,
     fimColors: true,
     landscapeFlip: false,
@@ -143,8 +169,13 @@ function loadPuristPrefs() {
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
+      let navMode = parsed.navMode;
+      if (navMode !== 'casual' && navMode !== 'standard' && navMode !== 'fim') {
+        navMode = parsed.fimPure ? 'fim' : 'standard';
+      }
       state.prefs = {
-        fimPure: Boolean(parsed.fimPure),
+        navMode,
+        units: parsed.units === 'mi' ? 'mi' : 'km',
         nightMode: Boolean(parsed.nightMode),
         fimColors: parsed.fimColors !== undefined ? Boolean(parsed.fimColors) : true,
         landscapeFlip: Boolean(parsed.landscapeFlip),
@@ -163,8 +194,46 @@ function savePuristPrefs() {
   }
 }
 
+function updateRoadbookUnits() {
+  const units = state.prefs.units;
+  const distUnitLabel = units === 'mi' ? 'MI' : 'KM';
+  const speedUnitLabel = units === 'mi' ? 'MPH' : 'KM/H';
+
+  if (els.unitOdo) els.unitOdo.textContent = distUnitLabel;
+  if (els.unitPartial) els.unitPartial.textContent = distUnitLabel;
+  if (els.unitSpeed) els.unitSpeed.textContent = speedUnitLabel;
+  if (els.colDistHeader) els.colDistHeader.textContent = `DIST (${distUnitLabel})`;
+  if (els.odoDialogTitle) els.odoDialogTitle.textContent = `ICO · Dial Total Odo (${distUnitLabel})`;
+  if (els.odoResetPartialLabel) {
+    els.odoResetPartialLabel.textContent = `Also reset Partial to 0.00 ${units}`;
+  }
+
+  if (state.roadbook) {
+    const totalDisp = formatDistance(state.roadbook.totalDistanceMeters, units);
+    els.routeSubtitle.textContent = `${state.roadbook.name} · ${totalDisp} ${units}`;
+
+    els.roadbookList.querySelectorAll('.rb-row').forEach((rowEl) => {
+      const idx = parseInt(rowEl.dataset.rowIndex, 10);
+      const row = state.roadbook.rows[idx];
+      if (!row) return;
+      const totEl = rowEl.querySelector('.rb-total-km');
+      const partEl = rowEl.querySelector('.rb-partial-km');
+      const spdEl = rowEl.querySelector('.speed-badge');
+      if (totEl) totEl.textContent = formatDistance(row.totalMeters, units);
+      if (partEl) partEl.textContent = formatDistance(row.partialMeters, units);
+      if (spdEl && row.speedLimitKmh) {
+        const lim = formatSpeedLimit(row.speedLimitKmh, units);
+        spdEl.textContent = String(lim);
+        spdEl.title = `Speed Limit ${lim} ${units === 'mi' ? 'mph' : 'km/h'}`;
+      }
+    });
+  }
+}
+
 function applyPuristPrefs() {
-  const { fimPure, nightMode, fimColors, landscapeFlip } = state.prefs;
+  const { navMode, units, nightMode, fimColors, landscapeFlip } = state.prefs;
+  document.body.classList.toggle('mode-casual', navMode === 'casual');
+  document.body.classList.toggle('mode-fim', navMode === 'fim');
   document.body.classList.toggle('theme-night', nightMode);
   document.body.classList.toggle('fim-colors', fimColors);
   document.body.classList.toggle('landscape-flipped', landscapeFlip);
@@ -174,11 +243,27 @@ function applyPuristPrefs() {
     metaTheme.setAttribute('content', nightMode ? '#050608' : '#0c0e12');
   }
 
-  if (els.toggleFimPure) {
-    els.toggleFimPure.classList.toggle('is-on', fimPure);
-    els.toggleFimPure.setAttribute('aria-pressed', String(fimPure));
-    if (els.toggleFimPureSub) {
-      els.toggleFimPureSub.textContent = fimPure ? 'ON · MANUAL ONLY' : 'OFF · AUTO ≤40M';
+  const modeButtons = [
+    [els.btnModeCasual, 'casual'],
+    [els.btnModeStandard, 'standard'],
+    [els.btnModeFim, 'fim'],
+  ];
+  for (const [btn, mode] of modeButtons) {
+    if (!btn) continue;
+    const on = navMode === mode;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+  if (els.navModeDesc) {
+    els.navModeDesc.textContent = NAV_MODE_DESCRIPTIONS[navMode] || NAV_MODE_DESCRIPTIONS.standard;
+  }
+
+  if (els.toggleUnits) {
+    const isMi = units === 'mi';
+    els.toggleUnits.classList.toggle('is-on', isMi);
+    els.toggleUnits.setAttribute('aria-pressed', String(isMi));
+    if (els.toggleUnitsSub) {
+      els.toggleUnitsSub.textContent = isMi ? 'MI · MPH (US)' : 'KM · KM/H (FIA)';
     }
   }
   if (els.toggleNightMode) {
@@ -203,7 +288,10 @@ function applyPuristPrefs() {
     }
   }
 
-  cockpit.setPureFimMode(fimPure);
+  updateRoadbookUnits();
+  renderDemoPresets();
+  renderSavedStages();
+  cockpit.setNavMode(navMode);
   syncRoadbookViewport(true);
 }
 
@@ -225,10 +313,13 @@ function escapeHtml(str) {
 }
 
 function renderHazardBadges(row) {
+  const units = state.prefs.units;
   const parts = [];
   if (row.speedLimitKmh) {
+    const lim = formatSpeedLimit(row.speedLimitKmh, units);
+    const unitTxt = units === 'mi' ? 'mph' : 'km/h';
     parts.push(
-      `<span class="speed-badge" title="Speed Limit ${row.speedLimitKmh} km/h">${row.speedLimitKmh}</span>`
+      `<span class="speed-badge" title="Speed Limit ${lim} ${unitTxt}">${lim}</span>`
     );
   }
   for (const h of row.hazards || []) {
@@ -250,7 +341,9 @@ function renderHazardBadges(row) {
  */
 function renderRoadbook(roadbook) {
   state.roadbook = roadbook;
-  els.routeSubtitle.textContent = `${roadbook.name} · ${roadbook.totalDistanceKm} km`;
+  const units = state.prefs.units;
+  const totalDisp = formatDistance(roadbook.totalDistanceMeters, units);
+  els.routeSubtitle.textContent = `${roadbook.name} · ${totalDisp} ${units}`;
 
   const html = roadbook.rows
     .map((row) => {
@@ -259,17 +352,20 @@ function renderRoadbook(roadbook) {
       const hlD2 = hazards.some((h) => h.level >= 2) ? '1' : '0';
       const hlD1 = !Number(hlD2) && hazards.some((h) => h.level === 1) ? '1' : '0';
       const hlDz = hazards.some((h) => h.label === 'DZ') ? '1' : '0';
+      const totalStr = formatDistance(row.totalMeters, units);
+      const partialStr = formatDistance(row.partialMeters, units);
       return `
-        <article class="rb-row" data-row-index="${row.index}" data-hl-d2="${hlD2}" data-hl-d1="${hlD1}" data-hl-dz="${hlDz}" id="rb-row-${row.index}" role="button" tabindex="0" aria-label="Tulip ${boxStr}: ${escapeHtml(row.shorthand)} at ${row.totalKm} km">
+        <article class="rb-row" data-row-index="${row.index}" data-hl-d2="${hlD2}" data-hl-d1="${hlD1}" data-hl-dz="${hlDz}" id="rb-row-${row.index}" role="button" tabindex="0" aria-label="Tulip ${boxStr}: ${escapeHtml(row.shorthand)} at ${totalStr} ${units}">
+          <div class="rb-approach-track" aria-hidden="true"><div class="rb-approach-fill"></div></div>
           <div class="rb-col-dist">
             <div class="rb-box-meta">
               <span class="rb-box-num">${boxStr}</span>
               <span class="rb-active-tag" data-active-label></span>
             </div>
-            <div class="rb-total-km">${row.totalKm}</div>
+            <div class="rb-total-km">${totalStr}</div>
             <div class="rb-partial-wrap">
               <span class="rb-partial-label">PART</span>
-              <span class="rb-partial-km">${row.partialKm}</span>
+              <span class="rb-partial-km">${partialStr}</span>
             </div>
           </div>
 
@@ -397,8 +493,13 @@ function syncRoadbookViewport(instant = false) {
   }
 }
 
-function handleWaypointCaptured(row) {
-  showToast(`✓ WAYPOINT ${String(row.boxNumber).padStart(2, '0')} · ${row.shorthand} (≤${WAYPOINT_TRIGGER_METERS}m) · PARTIAL 0.00`);
+function handleWaypointCaptured(row, meta = {}) {
+  const boxStr = String(row.boxNumber).padStart(2, '0');
+  if (meta.autoCatch) {
+    showToast(`↪ AUTO-CATCH · WAYPOINT ${boxStr} · ${row.shorthand} · PARTIAL 0.00`);
+    return;
+  }
+  showToast(`✓ WAYPOINT ${boxStr} · ${row.shorthand} (≤${WAYPOINT_TRIGGER_METERS}m) · PARTIAL 0.00`);
 }
 
 function handleStatusUpdate({ type, message }) {
@@ -410,44 +511,108 @@ function handleStatusUpdate({ type, message }) {
   else if (type === 'done') els.statusDot.classList.add('status-dot--gps');
 }
 
+function updateCasualApproachBar(t) {
+  const activeEl = els.roadbookList.querySelector('.rb-row.is-active');
+  if (!activeEl) return;
+
+  if (t.navMode !== 'casual' || t.distToWaypoint === null) {
+    activeEl.style.setProperty('--approach-pct', '0%');
+    activeEl.classList.remove('is-approach-amber', 'is-approach-capture');
+    return;
+  }
+
+  const dist = t.distToWaypoint;
+  let pct = 0;
+  let color = '#eab308';
+  if (dist <= WAYPOINT_TRIGGER_METERS) {
+    pct = 100;
+    color = '#16a34a';
+  } else if (dist < 250) {
+    pct = ((250 - dist) / (250 - WAYPOINT_TRIGGER_METERS)) * 100;
+    color = dist <= 100 ? '#f59e0b' : '#eab308';
+  }
+
+  activeEl.style.setProperty('--approach-pct', `${pct.toFixed(1)}%`);
+  activeEl.style.setProperty('--approach-color', color);
+  activeEl.classList.toggle('is-approach-capture', dist <= WAYPOINT_TRIGGER_METERS);
+  activeEl.classList.toggle('is-approach-amber', dist > WAYPOINT_TRIGGER_METERS && dist <= 100);
+}
+
+function updateCasualCapCue(t) {
+  if (!els.capCell || !els.capAlignCue) return;
+  els.capCell.classList.remove('is-cap-aligned', 'is-cap-off');
+
+  if (t.navMode !== 'casual' || t.liveCap === null || t.legCapDelta === null) {
+    els.capAlignCue.textContent = '';
+    return;
+  }
+
+  const absDelta = Math.round(Math.abs(t.legCapDelta));
+  if (absDelta <= 15) {
+    els.capCell.classList.add('is-cap-aligned');
+    els.capAlignCue.textContent = '✓ ON CAP';
+  } else {
+    els.capCell.classList.add('is-cap-off');
+    els.capAlignCue.textContent = t.legCapDelta < 0 ? `◄ ${absDelta}°` : `► ${absDelta}°`;
+  }
+}
+
 function handleTelemetryUpdate(t) {
   state.latestTelemetry = t;
+  const units = state.prefs.units;
 
-  els.valTrip.textContent = t.tripKm;
-  els.valOdo.textContent = t.totalOdoKm;
+  els.valTrip.textContent = formatDistance(t.tripMeters, units);
+  els.valOdo.textContent = formatDistance(t.totalOdoMeters, units);
   els.valCap.textContent = t.liveCapFormatted;
   if (els.valCapSource) {
     els.valCapSource.textContent = (t.capSource || 'deg').toUpperCase();
   }
-  els.valSpeed.textContent = String(t.speedKmh);
+
+  const dispSpeed = convertSpeed(t.speedKmh, units);
+  els.valSpeed.textContent = String(dispSpeed);
 
   if (t.activeRow) {
     els.valTargetTotal.textContent = `WAYPOINT ${String(t.activeRow.boxNumber).padStart(2, '0')}`;
-    els.valSpeedLimit.textContent = t.speedLimitKmh ? `LIM ${t.speedLimitKmh}` : 'LIM --';
+    const dispLimit = formatSpeedLimit(t.speedLimitKmh, units);
+    els.valSpeedLimit.textContent = dispLimit ? `LIM ${dispLimit}` : 'LIM --';
     els.valSpeed.classList.toggle(
       'inst-value--overspeed',
       Boolean(t.speedLimitKmh && t.speedKmh > t.speedLimitKmh + 5)
     );
   }
 
-  // Waypoint proximity countdown badge (or Hardcore FIM Pure lock indicator)
+  // Waypoint proximity countdown badge (or Hardcore FIM Pure / Casual Assist badge)
   els.wptBadge.className = 'wpt-badge';
   if (t.pureFimMode) {
     els.wptBadge.classList.add('wpt-badge--fim');
     els.wptBadge.textContent = 'FIM PURE';
   } else if (t.distToWaypoint !== null) {
-    els.wptBadge.textContent =
-      t.distToWaypoint >= 1000
-        ? `WPT ${(t.distToWaypoint / 1000).toFixed(2)}km`
-        : `WPT ${t.distToWaypoint}m`;
+    const prefix = t.navMode === 'casual' ? 'CAS' : 'WPT';
+    els.wptBadge.textContent = `${prefix} ${formatShortDistance(t.distToWaypoint, units)}`;
     if (t.distToWaypoint <= WAYPOINT_TRIGGER_METERS) {
       els.wptBadge.classList.add('wpt-badge--capture');
     } else if (t.distToWaypoint <= 120) {
       els.wptBadge.classList.add('wpt-badge--near');
+    } else if (t.navMode === 'casual') {
+      els.wptBadge.classList.add('wpt-badge--casual');
     }
   } else {
-    els.wptBadge.textContent = 'WPT ---m';
+    els.wptBadge.textContent =
+      t.navMode === 'casual'
+        ? units === 'mi'
+          ? 'CAS ---ft'
+          : 'CAS ---m'
+        : units === 'mi'
+        ? 'WPT ---ft'
+        : 'WPT ---m';
+    if (t.navMode === 'casual') {
+      els.wptBadge.classList.add('wpt-badge--casual');
+    }
   }
+
+  // P1 Active Row Approach Bar & P7 Live CAP Cue (Casual Mode only)
+  updateCasualApproachBar(t);
+  updateCasualCapCue(t);
 
   // Mode buttons visual state
   els.btnStartGps.classList.toggle('icon-btn--active', t.mode === 'gps');
@@ -572,6 +737,7 @@ function saveCurrentStage(nickname) {
     id: `saved-${Date.now()}`,
     name: cleanName,
     subtitle: `${clone.rows.length} waypoints · ${clone.originLabel || 'Start'} → ${clone.destinationLabel || 'Finish'}`,
+    totalDistanceMeters: clone.totalDistanceMeters,
     totalDistanceKm: clone.totalDistanceKm,
     roadbook: clone,
   };
@@ -591,6 +757,8 @@ function deleteSavedStage(stageId) {
 function renderSavedStages() {
   if (!els.savedStagesList) return;
   const stages = loadSavedStages();
+  const units = state.prefs.units;
+  const unitTag = units === 'mi' ? 'MI' : 'KM';
   if (!stages.length) {
     els.savedStagesList.innerHTML =
       '<div class="saved-empty-note">No saved commutes yet. Generate any stage and tap <strong>★ SAVE CURRENT</strong> for 1-tap offline launch.</div>';
@@ -598,20 +766,22 @@ function renderSavedStages() {
   }
 
   els.savedStagesList.innerHTML = stages
-    .map(
-      (s) => `
+    .map((s) => {
+      const meters = s.totalDistanceMeters ?? s.roadbook?.totalDistanceMeters ?? Number(s.totalDistanceKm || 0) * 1000;
+      const distLabel = formatDistance(meters, units);
+      return `
       <div class="saved-stage-row">
         <button type="button" class="preset-btn" data-saved-id="${escapeHtml(s.id)}">
           <div>
             <div class="preset-title">★ ${escapeHtml(s.name)}</div>
             <div class="preset-sub">${escapeHtml(s.subtitle)}</div>
           </div>
-          <span class="preset-tag">${escapeHtml(s.totalDistanceKm)} KM</span>
+          <span class="preset-tag">${escapeHtml(distLabel)} ${unitTag}</span>
         </button>
         <button type="button" class="saved-del-btn" data-del-saved-id="${escapeHtml(s.id)}" title="Delete saved stage" aria-label="Delete ${escapeHtml(s.name)}">×</button>
       </div>
-    `
-    )
+    `;
+    })
     .join('');
 
   els.savedStagesList.querySelectorAll('[data-saved-id]').forEach((btn) => {
@@ -634,15 +804,17 @@ function renderSavedStages() {
  * Populate San Jose demo stage presets in the Route Setup modal.
  */
 function renderDemoPresets() {
+  const units = state.prefs.units;
+  const unitTag = units === 'mi' ? 'MI' : 'KM';
   els.presetList.innerHTML = DEMO_ROUTES.map((d) => {
-    const km = (d.route.distanceMeters / 1000).toFixed(2);
+    const dist = formatDistance(d.route.distanceMeters, units);
     return `
       <button type="button" class="preset-btn" data-demo-id="${d.id}">
         <div>
           <div class="preset-title">${escapeHtml(d.name)}</div>
           <div class="preset-sub">${escapeHtml(d.subtitle)}</div>
         </div>
-        <span class="preset-tag">${km} KM</span>
+        <span class="preset-tag">${dist} ${unitTag}</span>
       </button>
     `;
   }).join('');
@@ -677,7 +849,8 @@ function closeRouteSheet() {
 
 function openOdoDialog() {
   if (!els.odoDialog || !els.inputOdoKm) return;
-  els.inputOdoKm.value = (cockpit.totalOdoMeters / 1000).toFixed(2);
+  const divisor = state.prefs.units === 'mi' ? METERS_PER_MILE : 1000;
+  els.inputOdoKm.value = (cockpit.totalOdoMeters / divisor).toFixed(2);
   els.odoDialog.classList.add('is-open');
   window.setTimeout(() => {
     els.inputOdoKm.focus();
@@ -837,10 +1010,37 @@ function togglePref(key, onMsg, offMsg) {
   showToast(state.prefs[key] ? onMsg : offMsg);
 }
 
+const NAV_MODE_TOASTS = {
+  casual: 'CASUAL ASSIST · BAR + AUTO-CATCH + CAP',
+  standard: 'STANDARD MODE · AUTO-ADVANCE ≤40M',
+  fim: 'FIM PURE ON · 100% MANUAL NAV',
+};
+
+function setNavModePref(mode) {
+  const valid = mode === 'casual' || mode === 'fim' ? mode : 'standard';
+  state.prefs.navMode = valid;
+  savePuristPrefs();
+  applyPuristPrefs();
+  showToast(NAV_MODE_TOASTS[valid]);
+}
+
+function cycleNavMode() {
+  const order = ['standard', 'casual', 'fim'];
+  const next = order[(order.indexOf(state.prefs.navMode) + 1) % order.length];
+  setNavModePref(next);
+}
+
+function toggleUnitsPref() {
+  state.prefs.units = state.prefs.units === 'mi' ? 'km' : 'mi';
+  savePuristPrefs();
+  applyPuristPrefs();
+  showToast(state.prefs.units === 'mi' ? 'UNITS · MILES & MPH' : 'UNITS · KM & KM/H (FIA)');
+}
+
 /**
  * Authentic ICO / RNS remote odometer button:
- *  - Single tap: ±0.01 km
- *  - Hold > 380ms: repeats ±0.01 km for 5 ticks, then smoothly ramps to ±0.10 km/tick
+ *  - Single tap: ±0.01 (km or mi)
+ *  - Hold > 380ms: repeats ±0.01 for 5 ticks, then smoothly ramps to ±0.10/tick
  */
 function bindIcoHoldButton(btn, sign) {
   if (!btn) return;
@@ -862,14 +1062,14 @@ function bindIcoHoldButton(btn, sign) {
     if (e.button !== undefined && e.button !== 0) return;
     stopHold();
     handledByPointer = true;
-    cockpit.adjustTripKm(sign * 0.01);
+    cockpit.adjustTripUnits(sign * 0.01, state.prefs.units);
 
     holdTimer = window.setTimeout(() => {
       repeatTimer = window.setInterval(() => {
         ticks += 1;
-        const stepKm = ticks >= 5 ? 0.1 : 0.01;
+        const step = ticks >= 5 ? 0.1 : 0.01;
         if (ticks >= 5) btn.classList.add('is-ramping');
-        cockpit.adjustTripKm(sign * stepKm);
+        cockpit.adjustTripUnits(sign * step, state.prefs.units);
       }, 110);
     }, 380);
   });
@@ -883,7 +1083,7 @@ function bindIcoHoldButton(btn, sign) {
       handledByPointer = false;
       return;
     }
-    cockpit.adjustTripKm(sign * 0.01);
+    cockpit.adjustTripUnits(sign * 0.01, state.prefs.units);
   });
 }
 
@@ -939,29 +1139,39 @@ function bindKeyboardAndMediaKeys() {
       case '=':
       case ']':
         e.preventDefault();
-        cockpit.adjustTripKm(0.01);
+        cockpit.adjustTripUnits(0.01, state.prefs.units);
         break;
       case '-':
       case '_':
       case '[':
         e.preventDefault();
-        cockpit.adjustTripKm(-0.01);
+        cockpit.adjustTripUnits(-0.01, state.prefs.units);
         break;
       case '0':
       case 'r':
         e.preventDefault();
         cockpit.resetTrip();
-        showToast('PARTIAL RESET · 0.00 KM');
+        showToast(`PARTIAL RESET · 0.00 ${state.prefs.units.toUpperCase()}`);
         break;
       case 'm':
       case 'M':
         e.preventDefault();
         setMapVisible(!state.mapVisible);
         break;
+      case 'c':
+      case 'C':
+        e.preventDefault();
+        setNavModePref(state.prefs.navMode === 'casual' ? 'standard' : 'casual');
+        break;
       case 'f':
       case 'F':
         e.preventDefault();
-        togglePref('fimPure', 'FIM PURE ON · MANUAL NAV ONLY', 'FIM PURE OFF · AUTO ≤40M');
+        setNavModePref(state.prefs.navMode === 'fim' ? 'standard' : 'fim');
+        break;
+      case 'u':
+      case 'U':
+        e.preventDefault();
+        toggleUnitsPref();
         break;
       case 'd':
       case 'D':
@@ -1096,12 +1306,13 @@ function bindEvents() {
       const val = Number.parseFloat(els.inputOdoKm.value);
       if (Number.isFinite(val) && val >= 0) {
         const resetPart = Boolean(els.chkOdoResetPartial?.checked);
-        cockpit.setTotalOdoKm(val, resetPart);
+        const unitLabel = state.prefs.units.toUpperCase();
+        cockpit.setTotalOdoUnits(val, state.prefs.units, resetPart);
         closeOdoDialog();
         showToast(
           resetPart
-            ? `ODO SET · ${val.toFixed(2)} KM · PARTIAL 0.00`
-            : `ODO SET · ${val.toFixed(2)} KM`
+            ? `ODO SET · ${val.toFixed(2)} ${unitLabel} · PARTIAL 0.00`
+            : `ODO SET · ${val.toFixed(2)} ${unitLabel}`
         );
       }
     });
@@ -1112,25 +1323,27 @@ function bindEvents() {
   bindIcoHoldButton(els.btnTripMinus, -1);
   els.btnTripReset.addEventListener('click', () => {
     cockpit.resetTrip();
-    showToast('PARTIAL RESET · 0.00 KM');
+    showToast(`PARTIAL RESET · 0.00 ${state.prefs.units.toUpperCase()}`);
   });
   els.btnOdoSync.addEventListener('click', () => {
     cockpit.syncOdoToActive();
     showToast('ODO SYNCED TO PREVIOUS TULIP');
   });
 
-  // Tap WPT badge directly from cockpit to toggle Hardcore FIM Pure Mode
+  // Tap WPT badge directly from cockpit to cycle Standard -> Casual Assist -> FIM Pure
   if (els.wptBadge) {
-    els.wptBadge.addEventListener('click', () => {
-      togglePref('fimPure', 'FIM PURE ON · MANUAL NAV ONLY', 'FIM PURE OFF · AUTO ≤40M');
-    });
+    els.wptBadge.addEventListener('click', cycleNavMode);
   }
 
-  // Purist Rally Tower Preferences (in Setup Sheet)
-  if (els.toggleFimPure) {
-    els.toggleFimPure.addEventListener('click', () => {
-      togglePref('fimPure', 'FIM PURE ON · MANUAL NAV ONLY', 'FIM PURE OFF · AUTO ≤40M');
-    });
+  // 3-Way Navigation Mode Segmented Control (Casual / Standard / FIM Pure)
+  [els.btnModeCasual, els.btnModeStandard, els.btnModeFim].forEach((btn) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => setNavModePref(btn.dataset.navMode));
+  });
+
+  // Display & Units Preferences (in Setup Sheet)
+  if (els.toggleUnits) {
+    els.toggleUnits.addEventListener('click', toggleUnitsPref);
   }
   if (els.toggleNightMode) {
     els.toggleNightMode.addEventListener('click', () => {

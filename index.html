@@ -41,7 +41,7 @@
         <div class="instrument-cell instrument-cell--interactive" id="odoCell" role="button" tabindex="0" title="Tap to dial exact Total Odo (ICO recovery)">
           <div class="inst-header">
             <span class="inst-label">Total Odo</span>
-            <span class="inst-unit">KM</span>
+            <span class="inst-unit" id="unitOdo">KM</span>
           </div>
           <div class="inst-value" id="valOdo">0.00</div>
           <div class="inst-sub" id="valTargetTotal">WAYPOINT 01</div>
@@ -50,38 +50,39 @@
         <div class="instrument-cell instrument-cell--trip">
           <div class="inst-header">
             <span class="inst-label">Partial</span>
-            <span class="inst-unit">KM</span>
+            <span class="inst-unit" id="unitPartial">KM</span>
           </div>
           <div class="inst-value inst-value--trip" id="valTrip">0.00</div>
         </div>
 
-        <div class="instrument-cell">
+        <div class="instrument-cell" id="capCell">
           <div class="inst-header">
             <span class="inst-label">Live CAP</span>
             <span class="inst-unit" id="valCapSource">DEG</span>
           </div>
           <div class="inst-value inst-value--cap" id="valCap">---°</div>
+          <div class="cap-align-cue" id="capAlignCue"></div>
         </div>
 
         <div class="instrument-cell">
           <div class="inst-header">
             <span class="inst-label">Speed</span>
-            <span class="inst-unit">KM/H</span>
+            <span class="inst-unit" id="unitSpeed">KM/H</span>
           </div>
           <div class="inst-value inst-value--speed" id="valSpeed">0</div>
           <div class="inst-sub" id="valSpeedLimit">LIM --</div>
         </div>
       </div>
 
-      <!-- Manual Trip Adjust (+0.01 / -0.01, hold for ±0.10) & WPT / FIM Pure Toggle -->
+      <!-- Manual Trip Adjust (+0.01 / -0.01, hold for ±0.10) & Mode / WPT Toggle -->
       <div class="telemetry-bar">
         <div class="trip-adjust-group">
-          <button type="button" class="adj-btn" id="btnTripMinus" title="Tap -0.01 km · Hold for ICO ±0.10 ramp">-0.01</button>
-          <button type="button" class="adj-btn" id="btnTripPlus" title="Tap +0.01 km · Hold for ICO ±0.10 ramp">+0.01</button>
+          <button type="button" class="adj-btn" id="btnTripMinus" title="Tap -0.01 · Hold for ICO ±0.10 ramp">-0.01</button>
+          <button type="button" class="adj-btn" id="btnTripPlus" title="Tap +0.01 · Hold for ICO ±0.10 ramp">+0.01</button>
           <button type="button" class="adj-btn adj-btn--reset" id="btnTripReset" title="Reset Partial Tripmeter to 0.00">RST</button>
           <button type="button" class="adj-btn" id="btnOdoSync" title="Sync Total Odo to Previous Tulip">SYNC</button>
         </div>
-        <button type="button" class="wpt-badge" id="wptBadge" title="Tap to toggle Hardcore FIM Pure Mode (manual nav only)">
+        <button type="button" class="wpt-badge" id="wptBadge" title="Tap to cycle Mode: Standard → Casual Assist → Hardcore FIM Pure">
           WPT ---m
         </button>
       </div>
@@ -115,7 +116,7 @@
 
       <!-- FIA 3-Column Roadbook Header -->
       <div class="roadbook-col-headers" role="row">
-        <div>DIST (KM)</div>
+        <div id="colDistHeader">DIST (KM)</div>
         <div>TULIP / CAP</div>
         <div>NOTES / HAZARD</div>
       </div>
@@ -214,15 +215,35 @@
 
       <hr class="section-divider" />
 
-      <!-- Rally Tower Purist Preferences -->
+      <!-- Rally Tower Mode & Display -->
       <div class="field-label" style="margin-bottom:8px;">
-        <span>Rally Tower Mode &amp; Display</span>
-        <span>PURIST SETTINGS</span>
+        <span>Navigation Difficulty Mode</span>
+        <span>ASSIST ↔ PURIST</span>
+      </div>
+      <div class="mode-seg" role="group" aria-label="Navigation Mode">
+        <button type="button" class="mode-seg-btn" id="btnModeCasual" data-nav-mode="casual" aria-pressed="false">
+          <span class="mode-seg-title">CASUAL</span>
+          <span class="mode-seg-sub">BAR + CATCH + CAP</span>
+        </button>
+        <button type="button" class="mode-seg-btn is-on" id="btnModeStandard" data-nav-mode="standard" aria-pressed="true">
+          <span class="mode-seg-title">STANDARD</span>
+          <span class="mode-seg-sub">AUTO ≤40M</span>
+        </button>
+        <button type="button" class="mode-seg-btn" id="btnModeFim" data-nav-mode="fim" aria-pressed="false">
+          <span class="mode-seg-title">FIM PURE</span>
+          <span class="mode-seg-sub">100% MANUAL</span>
+        </button>
+      </div>
+      <div class="mode-desc" id="navModeDesc">Classic 40m auto-advance with WPT distance countdown.</div>
+
+      <div class="field-label" style="margin:12px 0 8px;">
+        <span>Cockpit Display &amp; Units</span>
+        <span>PREFERENCES</span>
       </div>
       <div class="pref-grid">
-        <button type="button" class="pref-toggle" id="toggleFimPure" aria-pressed="false">
-          <span class="pref-title">FIM PURE</span>
-          <span class="pref-sub" id="toggleFimPureSub">OFF · AUTO ≤40M</span>
+        <button type="button" class="pref-toggle" id="toggleUnits" aria-pressed="false">
+          <span class="pref-title">UNITS</span>
+          <span class="pref-sub" id="toggleUnitsSub">KM · KM/H (FIA)</span>
         </button>
         <button type="button" class="pref-toggle" id="toggleNightMode" aria-pressed="false">
           <span class="pref-title">NIGHT MODE</span>
@@ -273,7 +294,9 @@
         <div><kbd>0</kbd> Reset Partial Trip</div>
         <div><kbd>M</kbd> Show / Hide Map</div>
         <div><kbd>Space</kbd> Pause / Play Sim</div>
+        <div><kbd>C</kbd> Casual Assist Mode</div>
         <div><kbd>F</kbd> FIM Pure Mode</div>
+        <div><kbd>U</kbd> Units KM / MI</div>
         <div><kbd>D</kbd> Day / Night Theme</div>
         <div><kbd>H</kbd> FIM Highlighter</div>
         <div><kbd>L</kbd> Flip Landscape</div>
@@ -300,7 +323,7 @@
         </div>
         <label class="odo-check-row">
           <input type="checkbox" id="chkOdoResetPartial" checked />
-          <span>Also reset Partial to 0.00 km</span>
+          <span id="odoResetPartialLabel">Also reset Partial to 0.00 km</span>
         </label>
         <button type="submit" class="primary-cta">Set Total Odo</button>
       </form>

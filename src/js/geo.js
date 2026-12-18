@@ -69,6 +69,9 @@ export function formatCap(deg) {
   return `${String(normalized).padStart(3, '0')}°`;
 }
 
+export const METERS_PER_MILE = 1609.344;
+export const KMH_TO_MPH = 0.621371;
+
 /**
  * Format meters as kilometers with 2 decimal places (e.g. "12.45").
  * @param {number} meters
@@ -77,6 +80,56 @@ export function formatCap(deg) {
 export function formatKm(meters) {
   const km = Math.max(0, Number(meters || 0)) / 1000;
   return km.toFixed(2);
+}
+
+/**
+ * Format meters as either km or miles with 2 decimal places.
+ * @param {number} meters
+ * @param {'km'|'mi'} [units='km']
+ * @returns {string}
+ */
+export function formatDistance(meters, units = 'km') {
+  const divisor = units === 'mi' ? METERS_PER_MILE : 1000;
+  return (Math.max(0, Number(meters || 0)) / divisor).toFixed(2);
+}
+
+/**
+ * Convert a speed in km/h to integer km/h or mph.
+ * @param {number} kmh
+ * @param {'km'|'mi'} [units='km']
+ * @returns {number}
+ */
+export function convertSpeed(kmh, units = 'km') {
+  const v = Math.max(0, Number(kmh || 0));
+  return units === 'mi' ? Math.round(v * KMH_TO_MPH) : Math.round(v);
+}
+
+/**
+ * Convert a roadbook speed limit (km/h) to clean metric or nearest-5 US mph sign value.
+ * @param {number|null|undefined} kmh
+ * @param {'km'|'mi'} [units='km']
+ * @returns {number|null}
+ */
+export function formatSpeedLimit(kmh, units = 'km') {
+  if (!kmh) return null;
+  if (units !== 'mi') return Math.round(kmh);
+  return Math.max(15, Math.round((kmh * KMH_TO_MPH) / 5) * 5);
+}
+
+/**
+ * Format short waypoint countdown distance ("289m" / "1.42km" or "948ft" / "0.45mi").
+ * @param {number} meters
+ * @param {'km'|'mi'} [units='km']
+ * @returns {string}
+ */
+export function formatShortDistance(meters, units = 'km') {
+  const m = Math.max(0, Number(meters || 0));
+  if (units === 'mi') {
+    if (m >= 322) return `${(m / METERS_PER_MILE).toFixed(2)}mi`;
+    return `${Math.round(m * 3.28084)}ft`;
+  }
+  if (m >= 1000) return `${(m / 1000).toFixed(2)}km`;
+  return `${Math.round(m)}m`;
 }
 
 /**
