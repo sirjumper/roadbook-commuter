@@ -40,6 +40,11 @@ import {
   convertOsrmRouteToGoogleSchema,
   mapOsrmManeuver,
 } from '../src/js/osm-routing.js';
+import {
+  CoDriverVoice,
+  buildCalloutPhrase,
+  formatSpokenCap,
+} from '../src/js/voice.js';
 
 test('sim: full end-to-end drive of every built-in San Jose / South Bay stage captures every waypoint cleanly', () => {
   for (const demo of DEMO_ROUTES) {
@@ -445,5 +450,51 @@ test('sim: P4 Units Toggle converts KM/MI distances, KM/H/MPH speeds, short coun
   assert.equal(formatDistance(cockpit.totalOdoMeters, 'mi'), '2.50');
   assert.equal(cockpit.tripMeters, 0);
 });
+
+test('sim: Co-Driver Voice Callouts format rally CAP digits, KM/MI distances, and fire once per threshold', () => {
+  assert.equal(formatSpokenCap(90), 'zero nine zero');
+  assert.equal(formatSpokenCap(5), 'zero zero five');
+
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Voice Test' });
+  const row2 = rb.rows[1]; // Turn right onto Stevens Creek Blvd, CAP 090°
+  const kmPhrase = buildCalloutPhrase(row2, { stage: 'early', distMeters: 185, units: 'km' });
+  assert.match(kmPhrase, /In 180 meters, Turn right, onto STEVENS CREEK Boulevard, cap zero nine zero\./i);
+
+  const miPhrase = buildCalloutPhrase(row2, { stage: 'early', distMeters: 185, units: 'mi' });
+  assert.match(miPhrase, /In 600 feet, Turn right, onto STEVENS CREEK Boulevard, cap zero nine zero\./i);
+
+  const spoken = [];
+  const fakeSynth = {
+    cancel() {},
+    speak(utt) {
+      spoken.push(utt.text);
+    },
+  };
+  const voice = new CoDriverVoice({ synth: fakeSynth });
+  voice.resetForRoadbook('test-stage');
+  voice.setEnabled(true, { announce: true });
+  assert.equal(spoken.length, 1);
+
+  // Far away (350m) -> silent
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: row2, distToWaypoint: 350 }, 'km');
+  assert.equal(spoken.length, 1);
+
+  // Enters early pre-braking zone (200m, then 180m) -> speaks ONCE!
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: row2, distToWaypoint: 200 }, 'km');
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: row2, distToWaypoint: 180 }, 'km');
+  assert.equal(spoken.length, 2);
+
+  // Enters final turn-in zone (60m, then 50m) -> speaks ONCE!
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: row2, distToWaypoint: 60 }, 'km');
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: row2, distToWaypoint: 50 }, 'km');
+  assert.equal(spoken.length, 3);
+  assert.match(spoken[2], /Turn right, STEVENS CREEK Boulevard\./i);
+
+  // Turning voice OFF silences everything cleanly
+  voice.setEnabled(false);
+  voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: rb.rows[2], distToWaypoint: 150 }, 'km');
+  assert.equal(spoken.length, 3);
+});
+
 
 

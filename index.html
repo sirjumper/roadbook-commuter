@@ -94,7 +94,8 @@
         <span class="status-dot" id="statusDot"></span>
         <span id="statusText">STANDBY · TAP SIM OR GPS</span>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+        <button type="button" class="slot-toggle-btn" id="btnVoiceQuick" title="Toggle Co-Driver Voice Callouts (V)" aria-pressed="false">VOX</button>
         <button type="button" class="slot-toggle-btn" id="btnRecenter" title="Snap active upcoming note back to the 2nd row">ROW 2 LOCK</button>
         <div class="glance-pill" id="glancePill">MAP HIDDEN</div>
       </div>
@@ -258,6 +259,10 @@
           <span class="pref-sub" id="toggleLandscapeFlipSub">LEFT TOWER</span>
         </button>
       </div>
+      <button type="button" class="pref-toggle pref-toggle--wide" id="toggleVoice" aria-pressed="false">
+        <span class="pref-title">VOICE CO-DRIVER CALLOUTS</span>
+        <span class="pref-sub" id="toggleVoiceSub">OFF · SILENT COCKPIT</span>
+      </button>
 
       <hr class="section-divider" />
 
@@ -297,6 +302,7 @@
         <div><kbd>C</kbd> Casual Assist Mode</div>
         <div><kbd>F</kbd> FIM Pure Mode</div>
         <div><kbd>U</kbd> Units KM / MI</div>
+        <div><kbd>V</kbd> Co-Driver Voice</div>
         <div><kbd>D</kbd> Day / Night Theme</div>
         <div><kbd>H</kbd> FIM Highlighter</div>
         <div><kbd>L</kbd> Flip Landscape</div>

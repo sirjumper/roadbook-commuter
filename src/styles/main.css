@@ -2128,5 +2128,21 @@ body.mode-casual #capCell.is-cap-off .cap-align-cue {
   }
 }
 
+/* Co-Driver Voice Toggle (Setup Sheet + Cockpit Quick Pill) */
+.pref-toggle--wide {
+  width: 100%;
+  margin-top: 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#btnVoiceQuick.is-on {
+  background: rgba(34, 211, 238, 0.2);
+  border-color: #22d3ee;
+  color: #67e8f9;
+}
+
+
 
 

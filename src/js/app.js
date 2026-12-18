@@ -33,6 +33,7 @@ import {
   renderTacticalFallbackMap,
   scrollRoadbookWindow,
 } from './cockpit.js';
+import { CoDriverVoice } from './voice.js';
 
 // DOM references
 const els = {
@@ -61,6 +62,7 @@ const els = {
   wptBadge: document.getElementById('wptBadge'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
+  btnVoiceQuick: document.getElementById('btnVoiceQuick'),
   btnRecenter: document.getElementById('btnRecenter'),
   glancePill: document.getElementById('glancePill'),
   mapDrawer: document.getElementById('mapDrawer'),
@@ -104,6 +106,8 @@ const els = {
   toggleFimColorsSub: document.getElementById('toggleFimColorsSub'),
   toggleLandscapeFlip: document.getElementById('toggleLandscapeFlip'),
   toggleLandscapeFlipSub: document.getElementById('toggleLandscapeFlipSub'),
+  toggleVoice: document.getElementById('toggleVoice'),
+  toggleVoiceSub: document.getElementById('toggleVoiceSub'),
   btnSaveCurrentStage: document.getElementById('btnSaveCurrentStage'),
   saveStageForm: document.getElementById('saveStageForm'),
   inputStageNickname: document.getElementById('inputStageNickname'),
@@ -152,8 +156,11 @@ const state = {
     nightMode: false,
     fimColors: true,
     landscapeFlip: false,
+    voiceEnabled: false,
   },
 };
+
+const coDriver = new CoDriverVoice();
 
 const cockpit = new RallyCockpit({
   onTelemetry: handleTelemetryUpdate,
@@ -179,6 +186,7 @@ function loadPuristPrefs() {
         nightMode: Boolean(parsed.nightMode),
         fimColors: parsed.fimColors !== undefined ? Boolean(parsed.fimColors) : true,
         landscapeFlip: Boolean(parsed.landscapeFlip),
+        voiceEnabled: Boolean(parsed.voiceEnabled),
       };
     }
   } catch {
@@ -230,8 +238,8 @@ function updateRoadbookUnits() {
   }
 }
 
-function applyPuristPrefs() {
-  const { navMode, units, nightMode, fimColors, landscapeFlip } = state.prefs;
+function applyPuristPrefs({ announceVoice = false } = {}) {
+  const { navMode, units, nightMode, fimColors, landscapeFlip, voiceEnabled } = state.prefs;
   document.body.classList.toggle('mode-casual', navMode === 'casual');
   document.body.classList.toggle('mode-fim', navMode === 'fim');
   document.body.classList.toggle('theme-night', nightMode);
@@ -287,7 +295,20 @@ function applyPuristPrefs() {
       els.toggleLandscapeFlipSub.textContent = landscapeFlip ? 'RIGHT TOWER' : 'LEFT TOWER';
     }
   }
+  if (els.toggleVoice) {
+    els.toggleVoice.classList.toggle('is-on', voiceEnabled);
+    els.toggleVoice.setAttribute('aria-pressed', String(voiceEnabled));
+    if (els.toggleVoiceSub) {
+      els.toggleVoiceSub.textContent = voiceEnabled ? 'ON · CO-DRIVER ACTIVE' : 'OFF · SILENT COCKPIT';
+    }
+  }
+  if (els.btnVoiceQuick) {
+    els.btnVoiceQuick.classList.toggle('is-on', voiceEnabled);
+    els.btnVoiceQuick.setAttribute('aria-pressed', String(voiceEnabled));
+    els.btnVoiceQuick.textContent = voiceEnabled ? 'VOX ON' : 'VOX';
+  }
 
+  coDriver.setEnabled(voiceEnabled, { announce: announceVoice });
   updateRoadbookUnits();
   renderDemoPresets();
   renderSavedStages();
@@ -397,6 +418,7 @@ function renderRoadbook(roadbook) {
     });
   });
 
+  coDriver.resetForRoadbook(roadbook.id || roadbook.name);
   cockpit.loadRoadbook(roadbook);
   syncMapDisplay();
 }
@@ -610,9 +632,10 @@ function handleTelemetryUpdate(t) {
     }
   }
 
-  // P1 Active Row Approach Bar & P7 Live CAP Cue (Casual Mode only)
+  // P1 Active Row Approach Bar, P7 Live CAP Cue & Co-Driver Voice Callouts
   updateCasualApproachBar(t);
   updateCasualCapCue(t);
+  coDriver.handleTelemetry(t, units);
 
   // Mode buttons visual state
   els.btnStartGps.classList.toggle('icon-btn--active', t.mode === 'gps');
@@ -1037,6 +1060,19 @@ function toggleUnitsPref() {
   showToast(state.prefs.units === 'mi' ? 'UNITS · MILES & MPH' : 'UNITS · KM & KM/H (FIA)');
 }
 
+function toggleVoicePref() {
+  if (!state.prefs.voiceEnabled && !coDriver.isSupported()) {
+    showToast('VOICE CALLOUTS NOT SUPPORTED IN THIS BROWSER');
+    return;
+  }
+  state.prefs.voiceEnabled = !state.prefs.voiceEnabled;
+  savePuristPrefs();
+  applyPuristPrefs({ announceVoice: state.prefs.voiceEnabled });
+  showToast(
+    state.prefs.voiceEnabled ? 'CO-DRIVER VOICE ON' : 'CO-DRIVER VOICE MUTED'
+  );
+}
+
 /**
  * Authentic ICO / RNS remote odometer button:
  *  - Single tap: ±0.01 (km or mi)
@@ -1173,6 +1209,11 @@ function bindKeyboardAndMediaKeys() {
         e.preventDefault();
         toggleUnitsPref();
         break;
+      case 'v':
+      case 'V':
+        e.preventDefault();
+        toggleVoicePref();
+        break;
       case 'd':
       case 'D':
         e.preventDefault();
@@ -1260,6 +1301,7 @@ function bindEvents() {
   els.btnStartGps.addEventListener('click', () => {
     if (cockpit.mode === 'gps') {
       cockpit.stop();
+      coDriver.cancel();
       handleStatusUpdate({ type: 'idle', message: 'GPS STOPPED · STANDBY' });
     } else {
       cockpit.startGps();
@@ -1269,6 +1311,7 @@ function bindEvents() {
   els.btnStartSim.addEventListener('click', () => {
     if (cockpit.mode === 'sim') {
       cockpit.pauseSim();
+      if (cockpit._simPaused) coDriver.cancel();
     } else {
       cockpit.startSim(state.simSpeedCycle[state.simSpeedIdx]);
     }
@@ -1335,15 +1378,23 @@ function bindEvents() {
     els.wptBadge.addEventListener('click', cycleNavMode);
   }
 
+  // 1-tap VOX pill right inside the cockpit status strip
+  if (els.btnVoiceQuick) {
+    els.btnVoiceQuick.addEventListener('click', toggleVoicePref);
+  }
+
   // 3-Way Navigation Mode Segmented Control (Casual / Standard / FIM Pure)
   [els.btnModeCasual, els.btnModeStandard, els.btnModeFim].forEach((btn) => {
     if (!btn) return;
     btn.addEventListener('click', () => setNavModePref(btn.dataset.navMode));
   });
 
-  // Display & Units Preferences (in Setup Sheet)
+  // Display, Units & Voice Preferences (in Setup Sheet)
   if (els.toggleUnits) {
     els.toggleUnits.addEventListener('click', toggleUnitsPref);
+  }
+  if (els.toggleVoice) {
+    els.toggleVoice.addEventListener('click', toggleVoicePref);
   }
   if (els.toggleNightMode) {
     els.toggleNightMode.addEventListener('click', () => {
@@ -1397,10 +1448,14 @@ function bindEvents() {
   els.btnScrollDown.addEventListener('click', () => scrollPaper(1));
   els.btnPrevWaypoint.addEventListener('click', () => {
     cockpit.stepRow(-1);
+    const activeRow = state.roadbook?.rows?.[cockpit.activeIndex];
+    coDriver.announceManualRow(activeRow, state.prefs.units);
     showToast(`PREV · WAYPOINT ${String(cockpit.activeIndex + 1).padStart(2, '0')}`);
   });
   els.btnSkipWaypoint.addEventListener('click', () => {
     cockpit.stepRow(1);
+    const activeRow = state.roadbook?.rows?.[cockpit.activeIndex];
+    coDriver.announceManualRow(activeRow, state.prefs.units);
     showToast(`SKIP · WAYPOINT ${String(cockpit.activeIndex + 1).padStart(2, '0')}`);
   });
   els.btnToggleMap.addEventListener('click', () => setMapVisible(!state.mapVisible));
