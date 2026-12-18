@@ -38,7 +38,7 @@
     <!-- Live Rally Cockpit Instrument Cluster (DMD2 / ICO Style) -->
     <section class="telemetry-cluster" aria-label="Live Rally Telemetry">
       <div class="telemetry-grid">
-        <div class="instrument-cell">
+        <div class="instrument-cell instrument-cell--interactive" id="odoCell" role="button" tabindex="0" title="Tap to dial exact Total Odo (ICO recovery)">
           <div class="inst-header">
             <span class="inst-label">Total Odo</span>
             <span class="inst-unit">KM</span>
@@ -73,17 +73,17 @@
         </div>
       </div>
 
-      <!-- Manual Trip Adjust (+0.01 / -0.01) & 40m Waypoint Proximity -->
+      <!-- Manual Trip Adjust (+0.01 / -0.01, hold for ±0.10) & WPT / FIM Pure Toggle -->
       <div class="telemetry-bar">
         <div class="trip-adjust-group">
-          <button type="button" class="adj-btn" id="btnTripMinus" title="Decrease Trip/Odo by 0.01 km">-0.01</button>
-          <button type="button" class="adj-btn" id="btnTripPlus" title="Increase Trip/Odo by 0.01 km">+0.01</button>
+          <button type="button" class="adj-btn" id="btnTripMinus" title="Tap -0.01 km · Hold for ICO ±0.10 ramp">-0.01</button>
+          <button type="button" class="adj-btn" id="btnTripPlus" title="Tap +0.01 km · Hold for ICO ±0.10 ramp">+0.01</button>
           <button type="button" class="adj-btn adj-btn--reset" id="btnTripReset" title="Reset Partial Tripmeter to 0.00">RST</button>
           <button type="button" class="adj-btn" id="btnOdoSync" title="Sync Total Odo to Previous Tulip">SYNC</button>
         </div>
-        <div class="wpt-badge" id="wptBadge" title="Distance to active waypoint (auto-advances within 40m)">
+        <button type="button" class="wpt-badge" id="wptBadge" title="Tap to toggle Hardcore FIM Pure Mode (manual nav only)">
           WPT ---m
-        </div>
+        </button>
       </div>
     </section>
 
@@ -214,6 +214,47 @@
 
       <hr class="section-divider" />
 
+      <!-- Rally Tower Purist Preferences -->
+      <div class="field-label" style="margin-bottom:8px;">
+        <span>Rally Tower Mode &amp; Display</span>
+        <span>PURIST SETTINGS</span>
+      </div>
+      <div class="pref-grid">
+        <button type="button" class="pref-toggle" id="toggleFimPure" aria-pressed="false">
+          <span class="pref-title">FIM PURE</span>
+          <span class="pref-sub" id="toggleFimPureSub">OFF · AUTO ≤40M</span>
+        </button>
+        <button type="button" class="pref-toggle" id="toggleNightMode" aria-pressed="false">
+          <span class="pref-title">NIGHT MODE</span>
+          <span class="pref-sub" id="toggleNightModeSub">DAY PAPER</span>
+        </button>
+        <button type="button" class="pref-toggle" id="toggleFimColors" aria-pressed="true">
+          <span class="pref-title">FIM COLORS</span>
+          <span class="pref-sub" id="toggleFimColorsSub">HIGHLIGHTED</span>
+        </button>
+        <button type="button" class="pref-toggle" id="toggleLandscapeFlip" aria-pressed="false">
+          <span class="pref-title">⇄ LANDSCAPE</span>
+          <span class="pref-sub" id="toggleLandscapeFlipSub">LEFT TOWER</span>
+        </button>
+      </div>
+
+      <hr class="section-divider" />
+
+      <!-- Saved Favorite Commutes (1-Tap Offline Launch) -->
+      <div class="field-label" style="margin-bottom:8px;">
+        <span>Saved Commute Stages</span>
+        <button type="button" class="mini-action-btn" id="btnSaveCurrentStage">★ SAVE CURRENT</button>
+      </div>
+      <div class="saved-stage-form" id="saveStageForm">
+        <div class="input-row">
+          <input type="text" id="inputStageNickname" class="text-input" placeholder="e.g. Morning Work Commute" maxlength="48" />
+          <button type="button" class="icon-btn icon-btn--accent" id="btnConfirmSaveStage">SAVE</button>
+        </div>
+      </div>
+      <div class="preset-list" id="savedStagesList"></div>
+
+      <hr class="section-divider" />
+
       <div class="field-label" style="margin-bottom:8px;">
         <span>Instant Practice Stages (San Jose / South Bay)</span>
         <span>NO API KEY NEEDED</span>
@@ -228,11 +269,41 @@
       <div class="shortcuts-grid">
         <div><kbd>↑</kbd><kbd>↓</kbd> Scroll Paper Only</div>
         <div><kbd>P</kbd><kbd>N</kbd> Prev / Skip Waypoint</div>
-        <div><kbd>+</kbd><kbd>-</kbd> Trip ±0.01 km</div>
+        <div><kbd>+</kbd><kbd>-</kbd> Trip ±0.01 (Hold ±0.10)</div>
         <div><kbd>0</kbd> Reset Partial Trip</div>
         <div><kbd>M</kbd> Show / Hide Map</div>
         <div><kbd>Space</kbd> Pause / Play Sim</div>
+        <div><kbd>F</kbd> FIM Pure Mode</div>
+        <div><kbd>D</kbd> Day / Night Theme</div>
+        <div><kbd>H</kbd> FIM Highlighter</div>
+        <div><kbd>L</kbd> Flip Landscape</div>
       </div>
+    </div>
+  </div>
+
+  <!-- ICO Total Odo Direct-Dial Modal (Tap Total Odo Cell) -->
+  <div class="sheet-backdrop" id="odoDialog" role="dialog" aria-modal="true" aria-labelledby="odoDialogTitle">
+    <div class="sheet-panel sheet-panel--compact">
+      <div class="sheet-header">
+        <h2 id="odoDialogTitle">ICO · Dial Total Odo (KM)</h2>
+        <button type="button" class="icon-btn" id="btnCloseOdoDialog">CLOSE</button>
+      </div>
+      <form id="odoDialForm" autocomplete="off">
+        <div class="field-group">
+          <input type="number" id="inputOdoKm" class="text-input text-input--odo" inputmode="decimal" step="0.01" min="0" max="9999.99" placeholder="0.00" />
+        </div>
+        <div class="odo-nudge-row">
+          <button type="button" class="adj-btn" data-odo-nudge="-1">-1.00</button>
+          <button type="button" class="adj-btn" data-odo-nudge="-0.1">-0.10</button>
+          <button type="button" class="adj-btn" data-odo-nudge="0.1">+0.10</button>
+          <button type="button" class="adj-btn" data-odo-nudge="1">+1.00</button>
+        </div>
+        <label class="odo-check-row">
+          <input type="checkbox" id="chkOdoResetPartial" checked />
+          <span>Also reset Partial to 0.00 km</span>
+        </label>
+        <button type="submit" class="primary-cta">Set Total Odo</button>
+      </form>
     </div>
   </div>
 

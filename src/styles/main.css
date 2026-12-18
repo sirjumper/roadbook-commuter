@@ -1568,3 +1568,400 @@ input {
   }
 }
 
+/* ==========================================================================
+   Purist Rally Tower Upgrades:
+   1) Interactive ICO Total Odo & Press-Hold Ramp
+   2) Hardcore FIM Pure Badge
+   3) Purist Settings Grid, Saved Stages & ODO Dial Modal
+   4) Authentic FIM / Dakar Roadbook Highlighter Colors
+   5) Night / Low-Glare Cockpit Theme
+   6) Landscape Left / Right Pane Flip
+   ========================================================================== */
+
+/* Interactive ODO cell + FIM Pure WPT button + ICO press-hold state */
+.instrument-cell--interactive {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.08s ease;
+}
+
+.instrument-cell--interactive:hover {
+  border-color: rgba(255, 230, 0, 0.55);
+}
+
+.instrument-cell--interactive:active {
+  transform: scale(0.98);
+}
+
+button.wpt-badge {
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+button.wpt-badge:hover {
+  border-color: var(--rally-yellow);
+}
+
+button.wpt-badge:active {
+  transform: scale(0.96);
+}
+
+.wpt-badge--fim {
+  border-color: var(--rally-amber);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  letter-spacing: 0.05em;
+}
+
+.adj-btn.is-ramping {
+  border-color: var(--rally-yellow);
+  background: rgba(255, 230, 0, 0.16);
+  color: var(--rally-yellow);
+}
+
+/* Purist Preferences 2x2 Grid */
+.pref-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pref-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--bezel-border);
+  background: var(--bezel-bg);
+  color: var(--bezel-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.pref-toggle:hover {
+  border-color: #4b5563;
+}
+
+.pref-toggle.is-on {
+  border-color: var(--rally-yellow);
+  background: rgba(255, 230, 0, 0.12);
+}
+
+.pref-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.pref-toggle.is-on .pref-title {
+  color: var(--rally-yellow);
+}
+
+.pref-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bezel-muted);
+}
+
+.pref-toggle.is-on .pref-sub {
+  color: var(--bezel-text);
+}
+
+/* Saved Commute Stages */
+.mini-action-btn {
+  border: 1px solid rgba(255, 230, 0, 0.45);
+  background: rgba(255, 230, 0, 0.1);
+  color: var(--rally-yellow);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.mini-action-btn:hover {
+  background: rgba(255, 230, 0, 0.2);
+}
+
+.saved-stage-form {
+  display: none;
+  margin-bottom: 10px;
+}
+
+.saved-stage-form.is-open {
+  display: block;
+}
+
+.saved-stage-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.saved-stage-row .preset-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.saved-del-btn {
+  width: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--bezel-border);
+  background: var(--bezel-bg);
+  color: var(--bezel-muted);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.saved-del-btn:hover {
+  border-color: var(--rally-red);
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.16);
+}
+
+.saved-empty-note {
+  font-size: 12px;
+  color: var(--bezel-muted);
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--bezel-border);
+  background: rgba(12, 14, 18, 0.45);
+}
+
+/* ICO Total Odo Direct-Dial Modal */
+.sheet-panel--compact {
+  max-width: 360px;
+}
+
+.text-input--odo {
+  height: 54px;
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 800;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+.odo-nudge-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.odo-nudge-row .adj-btn {
+  height: 36px;
+}
+
+.odo-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--bezel-text);
+  cursor: pointer;
+}
+
+.odo-check-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--rally-yellow);
+}
+
+/* ==========================================================================
+   Authentic FIM / Dakar Roadbook Highlighter Colors (body.fim-colors)
+   Pure roadbook-prep tradition: Green on CAP, Yellow on !/SHORT, Pink/Red on !!, Blue on DZ
+   ========================================================================== */
+body.fim-colors .rb-cap-badge {
+  background: #064e3b;
+  color: #a7f3d0;
+}
+
+body.fim-colors .rb-row.is-active .rb-cap-badge {
+  background: #022c22;
+  color: #4ade80;
+}
+
+body.fim-colors .rb-row[data-hl-d1="1"] .rb-shorthand {
+  display: inline-block;
+  background: linear-gradient(180deg, transparent 36%, rgba(250, 204, 21, 0.52) 36%);
+  padding: 0 3px;
+  border-radius: 2px;
+}
+
+body.fim-colors .rb-row[data-hl-d2="1"] .rb-col-notes {
+  background: linear-gradient(90deg, rgba(225, 29, 72, 0.14) 0%, rgba(225, 29, 72, 0.04) 100%);
+}
+
+body.fim-colors .rb-row[data-hl-d2="1"] .rb-shorthand {
+  display: inline-block;
+  background: linear-gradient(180deg, transparent 36%, rgba(244, 63, 94, 0.34) 36%);
+  padding: 0 3px;
+  border-radius: 2px;
+}
+
+body.fim-colors .rb-row[data-hl-dz="1"] .rb-col-dist {
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.12) 0%, rgba(37, 99, 235, 0.04) 100%);
+}
+
+/* ==========================================================================
+   Night / Low-Glare Cockpit Mode (body.theme-night)
+   DMD2 night-stage palette: OLED bezel, warm amber accents, low-glare slate paper & inverted tulips
+   ========================================================================== */
+body.theme-night {
+  --bezel-bg: #050608;
+  --bezel-surface: #0c0f14;
+  --bezel-elevated: #141922;
+  --bezel-border: #202632;
+  --bezel-text: #e2e8f0;
+  --bezel-muted: #788496;
+
+  --rally-yellow: #f59e0b;
+  --rally-yellow-dim: #d97706;
+
+  --paper-bg: #141820;
+  --paper-active: #211d11;
+  --paper-passed: #0e1117;
+  --paper-ink: #e5e9f0;
+  --paper-muted: #8b95a5;
+  --paper-grid: #2b3342;
+  --paper-grid-soft: #262e3d;
+}
+
+body.theme-night .roadbook-col-headers {
+  background: #0a0c10;
+  color: #94a3b8;
+  border-bottom-color: #2b3342;
+}
+
+body.theme-night .rb-row.is-active {
+  box-shadow: inset 6px 0 0 0 var(--rally-yellow), inset 0 2px 0 0 var(--rally-yellow);
+}
+
+body.theme-night .rb-box-num {
+  background: #232a37;
+  color: #e2e8f0;
+}
+
+body.theme-night .rb-row.is-active .rb-box-num {
+  background: var(--rally-yellow);
+  color: #050608;
+}
+
+body.theme-night .rb-active-tag {
+  color: #fbbf24;
+}
+
+body.theme-night .rb-total-km,
+body.theme-night .rb-shorthand {
+  color: #f1f5f9;
+}
+
+body.theme-night .rb-partial-km,
+body.theme-night .rb-road-name {
+  color: #cbd5e1;
+}
+
+body.theme-night .rb-col-tulip {
+  background: #171c26;
+}
+
+body.theme-night .rb-row.is-active .rb-col-tulip {
+  background: #1d1b14;
+}
+
+/* Crisp surgical night inversion for inline SVG tulip paths */
+body.theme-night .tulip-svg [stroke="#0a0a0a"] {
+  stroke: #f1f5f9;
+}
+
+body.theme-night .tulip-svg [fill="#0a0a0a"] {
+  fill: #f1f5f9;
+}
+
+body.theme-night .tulip-svg [fill="#ffffff"] {
+  fill: #171c26;
+}
+
+body.theme-night .tulip-svg > rect[width="120"] {
+  fill: transparent;
+}
+
+body.theme-night .tulip-svg [stroke="#b0b5bd"] {
+  stroke: #475569;
+}
+
+body.theme-night .tulip-svg [stroke="#7c828d"] {
+  stroke: #64748b;
+}
+
+body.theme-night .speed-badge {
+  background: #171c26;
+  color: #f1f5f9;
+  border-color: #ef4444;
+}
+
+body.theme-night .hazard-badge--d1 {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+body.theme-night .hazard-badge--dz {
+  background: #171c26;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+
+body.theme-night.fim-colors .rb-row[data-hl-d1="1"] .rb-shorthand {
+  background: linear-gradient(180deg, transparent 36%, rgba(245, 158, 11, 0.34) 36%);
+}
+
+body.theme-night.fim-colors .rb-row[data-hl-d2="1"] .rb-col-notes {
+  background: linear-gradient(90deg, rgba(244, 63, 94, 0.22) 0%, rgba(244, 63, 94, 0.06) 100%);
+}
+
+body.theme-night.fim-colors .rb-row[data-hl-d2="1"] .rb-shorthand {
+  background: linear-gradient(180deg, transparent 36%, rgba(244, 63, 94, 0.42) 36%);
+}
+
+body.theme-night.fim-colors .rb-row[data-hl-dz="1"] .rb-col-dist {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.2) 0%, rgba(59, 130, 246, 0.05) 100%);
+}
+
+/* ==========================================================================
+   Landscape Left / Right Pane Flip (body.landscape-flipped)
+   Puts 4-Note Roadbook on the LEFT and Rally Instrument Tower on the RIGHT
+   ========================================================================== */
+@media (orientation: landscape) and (min-width: 480px) {
+  body.landscape-flipped .app-shell {
+    grid-template-columns: 1fr clamp(230px, 39vw, 360px);
+    grid-template-areas:
+      "roadbook topbar"
+      "roadbook telem"
+      "roadbook status"
+      "roadbook dock";
+  }
+
+  body.landscape-flipped .top-bar,
+  body.landscape-flipped .telemetry-cluster,
+  body.landscape-flipped .status-strip,
+  body.landscape-flipped .control-dock {
+    border-right: none;
+    border-left: 2px solid #000000;
+  }
+}
+
+

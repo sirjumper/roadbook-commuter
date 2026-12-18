@@ -326,3 +326,50 @@ test('sim: off-route lateral miss (>40m) keeps active waypoint locked until Skip
   assert.equal(cockpit.activeIndex, 2);
   assert.equal(computeAnchoredWindowStart(rb.rows.length, cockpit.activeIndex), 2 - ACTIVE_ROW_SLOT);
 });
+
+test('sim: Hardcore FIM Pure mode disables 40m auto-advance & automatic Partial reset, and ICO dial sets exact ODO', () => {
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'FIM Pure Test' });
+  const captured = [];
+  const cockpit = new RallyCockpit({
+    onWaypointCaptured: (row) => captured.push(row.index),
+  });
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+  cockpit.setPureFimMode(true);
+  cockpit.mode = 'gps';
+
+  // Drive directly through Waypoint 02 (within 5m) — FIM Pure must NOT auto-advance or reset Partial!
+  const wpt1 = rb.rows[1].waypoint;
+  cockpit.processPositionFix({
+    lat: wpt1.lat - 0.0005,
+    lng: wpt1.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 4,
+    timestamp: 1000,
+  });
+  cockpit.processPositionFix({
+    lat: wpt1.lat,
+    lng: wpt1.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 4,
+    timestamp: 5000,
+  });
+
+  assert.equal(captured.length, 0, 'FIM Pure mode must never auto-capture waypoints');
+  assert.equal(cockpit.activeIndex, 1, 'Active waypoint stays manual in FIM Pure mode');
+  assert.ok(cockpit.tripMeters > 40, 'Partial continues counting until manual RST in FIM Pure mode');
+
+  // ICO Direct Total Odo Dial (detour recovery)
+  assert.equal(cockpit.setTotalOdoKm(4.35, true), true);
+  assert.equal(cockpit.totalOdoMeters, 4350);
+  assert.equal(cockpit.tripMeters, 0);
+
+  // Set Total Odo without resetting Partial
+  cockpit.adjustTripKm(0.05);
+  assert.equal(cockpit.setTotalOdoKm(12.8, false), true);
+  assert.equal(cockpit.totalOdoMeters, 12800);
+  assert.equal(cockpit.tripMeters, 50);
+});
+

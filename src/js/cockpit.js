@@ -104,6 +104,7 @@ export class RallyCockpit {
     this._simPaused = false;
     this._audioCtx = null;
     this._soundEnabled = true;
+    this.pureFimMode = false;
     this._wakeLock = null;
     this._compassCap = null;
     this._compassActive = false;
@@ -140,6 +141,22 @@ export class RallyCockpit {
   }
 
   /**
+   * Toggle Hardcore / Pure FIM Mode (disables 40m GPS auto-advance & automatic Partial reset).
+   */
+  setPureFimMode(enabled) {
+    this.pureFimMode = Boolean(enabled);
+    if (this.mode === 'sim' && !this._simPaused) {
+      this.onStatus({
+        type: 'sim',
+        message: this.pureFimMode
+          ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
+          : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+      });
+    }
+    this._emitTelemetry();
+  }
+
+  /**
    * Adjust partial tripmeter and total odo by deltaKm (e.g., +0.01 or -0.01 km).
    */
   adjustTripKm(deltaKm) {
@@ -147,6 +164,20 @@ export class RallyCockpit {
     this.tripMeters = Math.max(0, this.tripMeters + deltaMeters);
     this.totalOdoMeters = Math.max(0, this.totalOdoMeters + deltaMeters);
     this._emitTelemetry();
+  }
+
+  /**
+   * Directly dial Total Odo to an exact kilometer reading (ICO/RNS detour recovery).
+   */
+  setTotalOdoKm(km, resetPartial = false) {
+    const val = Number(km);
+    if (!Number.isFinite(val) || val < 0) return false;
+    this.totalOdoMeters = Math.max(0, Math.round(val * 1000));
+    if (resetPartial) {
+      this.tripMeters = 0;
+    }
+    this._emitTelemetry();
+    return true;
   }
 
   /**
@@ -276,7 +307,9 @@ export class RallyCockpit {
 
     this.onStatus({
       type: 'sim',
-      message: `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+      message: this.pureFimMode
+        ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
+        : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
     });
 
     const tickMs = 200;
@@ -305,8 +338,9 @@ export class RallyCockpit {
       });
 
       if (sample.done) {
-        // Trigger final finish row capture
-        this._captureCurrentWaypoint();
+        if (!this.pureFimMode) {
+          this._captureCurrentWaypoint();
+        }
         this.pauseSim(true);
         this.onStatus({ type: 'done', message: 'STAGE COMPLETE · ASS FINISH REACHED' });
       }
@@ -320,7 +354,9 @@ export class RallyCockpit {
     if (this.mode === 'sim' && !this._simPaused) {
       this.onStatus({
         type: 'sim',
-        message: `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
+        message: this.pureFimMode
+          ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
+          : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
       });
     }
   }
@@ -332,6 +368,8 @@ export class RallyCockpit {
       type: 'sim',
       message: this._simPaused
         ? 'SIM PAUSED · PRESS SPACE OR PLAY'
+        : this.pureFimMode
+        ? `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`
         : `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`,
     });
     this._emitTelemetry();
@@ -513,9 +551,10 @@ export class RallyCockpit {
       this._lastFix = { ...pos, timestamp: fix.timestamp };
     }
 
-    // Check 40m waypoint auto-advance trigger
+    // Check 40m waypoint auto-advance trigger (disabled in Hardcore / Pure FIM Mode)
     this._recomputeWaypointDistance();
     if (
+      !this.pureFimMode &&
       this.roadbook &&
       this.distToWaypoint !== null &&
       this.distToWaypoint <= WAYPOINT_TRIGGER_METERS
@@ -650,6 +689,7 @@ export class RallyCockpit {
 
     this.onTelemetry({
       mode: this.mode,
+      pureFimMode: this.pureFimMode,
       simPaused: this._simPaused,
       simSpeedMultiplier: this._simSpeedMultiplier,
       totalOdoMeters: this.totalOdoMeters,
