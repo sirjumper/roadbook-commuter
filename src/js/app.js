@@ -358,10 +358,43 @@ function renderHazardBadges(row) {
 }
 
 /**
+ * Render an empty rally stage placeholder on launch until the user sets a route or picks a stage.
+ */
+function renderEmptyStage() {
+  cockpit.stop();
+  cockpit.roadbook = null;
+  state.roadbook = null;
+  state.windowStart = 0;
+
+  els.routeSubtitle.textContent = 'No Stage Loaded · Tap ROUTE';
+  els.roadbookList.classList.add('is-empty');
+  els.roadbookList.style.transform = 'translate3d(0, 0, 0)';
+  els.roadbookList.innerHTML = `
+    <div class="empty-stage">
+      <span class="empty-stage-badge">FIA · DIGITAL ROADBOOK</span>
+      <h2 class="empty-stage-title">Empty Stage</h2>
+      <p class="empty-stage-sub">Tap <strong>ROUTE</strong> to enter any destination, load a saved commute, or pick a practice stage.</p>
+      <button type="button" class="empty-stage-cta" id="btnEmptyOpenRoute">Set Route / Stage</button>
+    </div>
+  `;
+
+  const cta = document.getElementById('btnEmptyOpenRoute');
+  if (cta) cta.addEventListener('click', openRouteSheet);
+
+  if (els.btnRecenter) {
+    els.btnRecenter.classList.remove('is-offcenter');
+    els.btnRecenter.textContent = 'ROW 2 LOCK';
+  }
+  handleStatusUpdate({ type: 'idle', message: 'EMPTY STAGE · TAP ROUTE TO START' });
+  cockpit._emitTelemetry();
+}
+
+/**
  * Render the 3-column FIA/DMD2 roadbook rows into the scrolling paper container.
  */
 function renderRoadbook(roadbook) {
   state.roadbook = roadbook;
+  els.roadbookList.classList.remove('is-empty');
   const units = state.prefs.units;
   const totalDisp = formatDistance(roadbook.totalDistanceMeters, units);
   els.routeSubtitle.textContent = `${roadbook.name} · ${totalDisp} ${units}`;
@@ -420,6 +453,7 @@ function renderRoadbook(roadbook) {
 
   coDriver.resetForRoadbook(roadbook.id || roadbook.name);
   cockpit.loadRoadbook(roadbook);
+  handleStatusUpdate({ type: 'idle', message: 'STAGE READY · TAP GPS OR SIM' });
   syncMapDisplay();
 }
 
@@ -506,7 +540,7 @@ function syncRoadbookViewport(instant = false) {
   } else {
     listEl.classList.remove('is-instant');
   }
-  const offsetPx = state.windowStart * state.rowHeight;
+  const offsetPx = state.roadbook ? state.windowStart * state.rowHeight : 0;
   listEl.style.transform = `translate3d(0, -${offsetPx.toFixed(2)}px, 0)`;
   if (instant) {
     // Force reflow then re-enable smooth transitions
@@ -601,6 +635,10 @@ function handleTelemetryUpdate(t) {
       'inst-value--overspeed',
       Boolean(t.speedLimitKmh && t.speedKmh > t.speedLimitKmh + 5)
     );
+  } else {
+    els.valTargetTotal.textContent = 'NO STAGE';
+    els.valSpeedLimit.textContent = 'LIM --';
+    els.valSpeed.classList.remove('inst-value--overspeed');
   }
 
   // Waypoint proximity countdown badge (or Hardcore FIM Pure / Casual Assist badge)
@@ -672,7 +710,27 @@ function setMapVisible(visible) {
 }
 
 function syncMapDisplay() {
-  if (!state.mapVisible || !state.roadbook) return;
+  if (!state.mapVisible) return;
+  if (!state.roadbook) {
+    els.googleMapContainer.style.display = 'none';
+    els.tacticalMapCanvas.style.display = 'block';
+    els.mapDrawerLabel.textContent = 'No Stage Loaded · Tap ROUTE to generate';
+    const ctx = els.tacticalMapCanvas.getContext('2d');
+    const rect = els.tacticalMapCanvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(240, rect.width || 360);
+    const h = Math.max(120, rect.height || 180);
+    els.tacticalMapCanvas.width = Math.round(w * dpr);
+    els.tacticalMapCanvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#11151c';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#8b95a5';
+    ctx.font = '700 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('NO ROUTE LOADED · TAP ROUTE', w / 2, h / 2);
+    return;
+  }
 
   // Use live Google Map if loaded and API key present, else crisp offline Tactical Canvas Map
   if (state.googleMapsReady && window.google?.maps) {
@@ -1231,7 +1289,10 @@ function bindKeyboardAndMediaKeys() {
         break;
       case ' ':
         e.preventDefault();
-        if (cockpit.mode === 'sim') {
+        if (!state.roadbook) {
+          showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
+          openRouteSheet();
+        } else if (cockpit.mode === 'sim') {
           cockpit.pauseSim();
         } else {
           cockpit.startSim(state.simSpeedCycle[state.simSpeedIdx]);
@@ -1302,13 +1363,21 @@ function bindEvents() {
     if (cockpit.mode === 'gps') {
       cockpit.stop();
       coDriver.cancel();
-      handleStatusUpdate({ type: 'idle', message: 'GPS STOPPED · STANDBY' });
+      handleStatusUpdate({
+        type: 'idle',
+        message: state.roadbook ? 'GPS STOPPED · STANDBY' : 'EMPTY STAGE · TAP ROUTE TO START',
+      });
     } else {
       cockpit.startGps();
     }
   });
 
   els.btnStartSim.addEventListener('click', () => {
+    if (!state.roadbook) {
+      showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
+      openRouteSheet();
+      return;
+    }
     if (cockpit.mode === 'sim') {
       cockpit.pauseSim();
       if (cockpit._simPaused) coDriver.cancel();
@@ -1369,6 +1438,10 @@ function bindEvents() {
     showToast(`PARTIAL RESET · 0.00 ${state.prefs.units.toUpperCase()}`);
   });
   els.btnOdoSync.addEventListener('click', () => {
+    if (!state.roadbook) {
+      showToast('EMPTY STAGE · NO TULIP TO SYNC');
+      return;
+    }
     cockpit.syncOdoToActive();
     showToast('ODO SYNCED TO PREVIOUS TULIP');
   });
@@ -1415,6 +1488,10 @@ function bindEvents() {
   // Saved Favorite Commutes
   if (els.btnSaveCurrentStage && els.saveStageForm) {
     els.btnSaveCurrentStage.addEventListener('click', () => {
+      if (!state.roadbook) {
+        showToast('LOAD A STAGE FIRST TO SAVE');
+        return;
+      }
       const opening = !els.saveStageForm.classList.contains('is-open');
       els.saveStageForm.classList.toggle('is-open', opening);
       if (opening && els.inputStageNickname) {
@@ -1447,12 +1524,20 @@ function bindEvents() {
   els.btnScrollUp.addEventListener('click', () => scrollPaper(-1));
   els.btnScrollDown.addEventListener('click', () => scrollPaper(1));
   els.btnPrevWaypoint.addEventListener('click', () => {
+    if (!state.roadbook) {
+      showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
+      return;
+    }
     cockpit.stepRow(-1);
     const activeRow = state.roadbook?.rows?.[cockpit.activeIndex];
     coDriver.announceManualRow(activeRow, state.prefs.units);
     showToast(`PREV · WAYPOINT ${String(cockpit.activeIndex + 1).padStart(2, '0')}`);
   });
   els.btnSkipWaypoint.addEventListener('click', () => {
+    if (!state.roadbook) {
+      showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
+      return;
+    }
     cockpit.stepRow(1);
     const activeRow = state.roadbook?.rows?.[cockpit.activeIndex];
     coDriver.announceManualRow(activeRow, state.prefs.units);
@@ -1464,6 +1549,11 @@ function bindEvents() {
   bindRoadbookGestures();
 
   els.btnSimSpeed.addEventListener('click', () => {
+    if (!state.roadbook) {
+      showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
+      openRouteSheet();
+      return;
+    }
     if (cockpit.mode !== 'sim') {
       cockpit.startSim(state.simSpeedCycle[state.simSpeedIdx]);
       return;
@@ -1670,15 +1760,8 @@ function init() {
   // Silently prime GPS origin coordinates if permitted
   requestOriginGps(true);
 
-  // Load default San Jose commute roadbook immediately so the cockpit is live on launch
-  const defaultDemo = DEMO_ROUTES[0];
-  const initialRoadbook = parseGoogleRouteToRoadbook(defaultDemo.route, {
-    id: defaultDemo.id,
-    routeName: defaultDemo.name,
-    originLabel: defaultDemo.originLabel,
-    destinationLabel: defaultDemo.destinationLabel,
-  });
-  renderRoadbook(initialRoadbook);
+  // Launch into an empty stage until the user generates a route or picks a saved/practice stage
+  renderEmptyStage();
   applyPuristPrefs();
   setMapVisible(false); // Enforce Hide Map by default
 }
