@@ -115,6 +115,18 @@
         </div>
       </section>
 
+      <!-- Option B: Non-Intrusive Off-Route Recalculation Banner (HIDDEN ON-ROUTE) -->
+      <div class="offroute-banner" id="offRouteBanner" role="alert" aria-live="polite">
+        <div class="offroute-info">
+          <span class="offroute-dot" aria-hidden="true"></span>
+          <span class="offroute-text" id="offRouteText">OFF ROUTE · 120m</span>
+        </div>
+        <div class="offroute-actions">
+          <button type="button" class="offroute-recalc-btn" id="btnRecalcRoute" title="Regenerate roadbook from current GPS to destination">↻ RECALC</button>
+          <button type="button" class="offroute-dismiss-btn" id="btnDismissOffRoute" title="Dismiss off-route alert" aria-label="Dismiss off-route alert">×</button>
+        </div>
+      </div>
+
       <!-- FIA 3-Column Roadbook Header -->
       <div class="roadbook-col-headers" role="row">
         <div id="colDistHeader">DIST (KM)</div>

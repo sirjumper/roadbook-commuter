@@ -308,3 +308,57 @@ export function sampleAlongPolyline(points, targetMeters) {
   const prev = points[points.length - 2];
   return { lat: last.lat, lng: last.lng, heading: bearingDeg(prev, last), done: true };
 }
+
+/**
+ * Shortest distance in meters from point `p` to line segment `a`–`b`
+ * using a local equirectangular tangent-plane projection (sub-meter accuracy for road segments).
+ * @param {{lat: number, lng: number}} p
+ * @param {{lat: number, lng: number}} a
+ * @param {{lat: number, lng: number}} b
+ * @returns {number}
+ */
+export function pointToSegmentMeters(p, a, b) {
+  if (!p || !a || !b) return Infinity;
+  const refLatRad = ((a.lat + b.lat) * 0.5) * DEG_TO_RAD;
+  const mPerDegLat = 111132.954;
+  const mPerDegLng = 111132.954 * Math.cos(refLatRad);
+
+  const ax = 0;
+  const ay = 0;
+  const bx = (b.lng - a.lng) * mPerDegLng;
+  const by = (b.lat - a.lat) * mPerDegLat;
+  const px = (p.lng - a.lng) * mPerDegLng;
+  const py = (p.lat - a.lat) * mPerDegLat;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) {
+    return Math.hypot(px, py);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
+/**
+ * Shortest distance in meters from point `p` to any segment along a polyline.
+ * @param {{lat: number, lng: number}} p
+ * @param {Array<{lat: number, lng: number}>} points
+ * @returns {number}
+ */
+export function distanceToPolylineMeters(p, points) {
+  if (!p || !points || points.length === 0) return Infinity;
+  if (points.length === 1) return haversineMeters(p, points[0]);
+  let best = Infinity;
+  for (let i = 1; i < points.length; i++) {
+    const d = pointToSegmentMeters(p, points[i - 1], points[i]);
+    if (d < best) {
+      best = d;
+      if (best < 1) return best;
+    }
+  }
+  return best;
+}
+

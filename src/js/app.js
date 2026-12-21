@@ -68,6 +68,10 @@ const els = {
   mapDrawer: document.getElementById('mapDrawer'),
   mapDrawerLabel: document.getElementById('mapDrawerLabel'),
   btnCloseMap: document.getElementById('btnCloseMap'),
+  offRouteBanner: document.getElementById('offRouteBanner'),
+  offRouteText: document.getElementById('offRouteText'),
+  btnRecalcRoute: document.getElementById('btnRecalcRoute'),
+  btnDismissOffRoute: document.getElementById('btnDismissOffRoute'),
   tacticalMapCanvas: document.getElementById('tacticalMapCanvas'),
   googleMapContainer: document.getElementById('googleMapContainer'),
   roadbookScroll: document.getElementById('roadbookScroll'),
@@ -150,6 +154,9 @@ const state = {
   simSpeedIdx: 1,
   windowStart: 0,
   rowHeight: 110,
+  offRouteDismissed: false,
+  wasOffRoute: false,
+  recalculating: false,
   prefs: {
     navMode: 'standard', // 'casual' | 'standard' | 'fim'
     units: 'km', // 'km' | 'mi'
@@ -365,6 +372,9 @@ function renderEmptyStage() {
   cockpit.roadbook = null;
   state.roadbook = null;
   state.windowStart = 0;
+  state.offRouteDismissed = false;
+  state.wasOffRoute = false;
+  if (els.offRouteBanner) els.offRouteBanner.classList.remove('is-visible');
 
   els.routeSubtitle.textContent = 'No Stage Loaded · Tap ROUTE';
   els.roadbookList.classList.add('is-empty');
@@ -391,9 +401,14 @@ function renderEmptyStage() {
 
 /**
  * Render the 3-column FIA/DMD2 roadbook rows into the scrolling paper container.
+ * When `liveSwap` is true (off-route recalculation), preserves active GPS watch & compass.
  */
-function renderRoadbook(roadbook) {
+function renderRoadbook(roadbook, { liveSwap = false } = {}) {
   state.roadbook = roadbook;
+  state.offRouteDismissed = false;
+  state.wasOffRoute = false;
+  if (els.offRouteBanner) els.offRouteBanner.classList.remove('is-visible');
+
   els.roadbookList.classList.remove('is-empty');
   const units = state.prefs.units;
   const totalDisp = formatDistance(roadbook.totalDistanceMeters, units);
@@ -452,8 +467,12 @@ function renderRoadbook(roadbook) {
   });
 
   coDriver.resetForRoadbook(roadbook.id || roadbook.name);
-  cockpit.loadRoadbook(roadbook);
-  handleStatusUpdate({ type: 'idle', message: 'STAGE READY · TAP GPS OR SIM' });
+  if (liveSwap) {
+    cockpit.replaceRoadbookLive(roadbook);
+  } else {
+    cockpit.loadRoadbook(roadbook);
+    handleStatusUpdate({ type: 'idle', message: 'STAGE READY · TAP GPS OR SIM' });
+  }
   syncMapDisplay();
 }
 
@@ -567,6 +586,101 @@ function handleStatusUpdate({ type, message }) {
   else if (type === 'done') els.statusDot.classList.add('status-dot--gps');
 }
 
+function updateOffRouteBanner(t) {
+  if (!els.offRouteBanner) return;
+  const isOff = Boolean(state.roadbook && t.offRoute);
+
+  if (isOff && !state.wasOffRoute) {
+    state.offRouteDismissed = false;
+    coDriver.speak('Off route.');
+  } else if (!isOff && state.wasOffRoute) {
+    state.offRouteDismissed = false;
+  }
+  state.wasOffRoute = isOff;
+
+  const shouldShow = isOff && !state.offRouteDismissed;
+  const wasVisible = els.offRouteBanner.classList.contains('is-visible');
+  els.offRouteBanner.classList.toggle('is-visible', shouldShow);
+
+  if (shouldShow && els.offRouteText) {
+    const distTxt = formatShortDistance(t.distFromRouteMeters || 0, state.prefs.units);
+    els.offRouteText.textContent = `OFF ROUTE · ${distTxt}`;
+  }
+
+  if (wasVisible !== shouldShow) {
+    syncRoadbookViewport(true);
+  }
+}
+
+/**
+ * Option B: User-triggered 1-tap off-route recalculation from current GPS position
+ * to the loaded stage's destination, regenerating a fresh roadbook seamlessly.
+ */
+async function recalculateRouteFromGps() {
+  if (!state.roadbook || state.recalculating) return;
+  const lastRow = state.roadbook.rows?.[state.roadbook.rows.length - 1];
+  const destCoords =
+    lastRow?.waypoint || state.roadbook.polyline?.[state.roadbook.polyline.length - 1];
+  if (!destCoords) {
+    showToast('CANNOT RECALCULATE · NO DESTINATION');
+    return;
+  }
+
+  const originCoords = cockpit.position || (await requestOriginGps(true));
+  if (!originCoords) {
+    showToast('GPS POSITION NEEDED TO RECALCULATE');
+    return;
+  }
+
+  state.recalculating = true;
+  if (els.btnRecalcRoute) {
+    els.btnRecalcRoute.disabled = true;
+    els.btnRecalcRoute.textContent = 'RECALC…';
+  }
+
+  try {
+    const apiKey = getSavedApiKey();
+    const destLabel = state.roadbook.destinationLabel || state.roadbook.name || 'Destination';
+    let routePayload;
+    let engineTag;
+
+    if (apiKey) {
+      routePayload = await fetchGoogleRoute({
+        origin: { latLng: originCoords, label: 'Current GPS' },
+        destination: { latLng: destCoords, label: destLabel },
+        apiKey,
+      });
+      engineTag = 'GOOGLE';
+    } else {
+      routePayload = await fetchOsmRoute({
+        origin: originCoords,
+        destination: destCoords,
+        heading: cockpit.liveCap,
+      });
+      engineTag = 'FREE OSM';
+    }
+
+    const newRoadbook = parseGoogleRouteToRoadbook(routePayload, {
+      originLabel: 'Recalc GPS',
+      destinationLabel: destLabel,
+      routeName: `Recalc → ${destLabel}`,
+    });
+
+    const keepLiveGps = cockpit.mode === 'gps';
+    renderRoadbook(newRoadbook, { liveSwap: keepLiveGps });
+    coDriver.speak('Roadbook recalculated.');
+    showToast(`RECALCULATED · ${newRoadbook.rows.length} WAYPOINTS (${engineTag})`);
+  } catch (err) {
+    showToast(`RECALC FAILED · ${err.message || 'Check connection'}`);
+  } finally {
+    state.recalculating = false;
+    if (els.btnRecalcRoute) {
+      els.btnRecalcRoute.disabled = false;
+      els.btnRecalcRoute.textContent = '↻ RECALC';
+    }
+  }
+}
+
 function updateCasualApproachBar(t) {
   const activeEl = els.roadbookList.querySelector('.rb-row.is-active');
   if (!activeEl) return;
@@ -670,7 +784,8 @@ function handleTelemetryUpdate(t) {
     }
   }
 
-  // P1 Active Row Approach Bar, P7 Live CAP Cue & Co-Driver Voice Callouts
+  // Option B Off-Route Recalc Banner, P1 Approach Bar, P7 Live CAP Cue & Co-Driver Voice
+  updateOffRouteBanner(t);
   updateCasualApproachBar(t);
   updateCasualCapCue(t);
   coDriver.handleTelemetry(t, units);
@@ -1545,6 +1660,18 @@ function bindEvents() {
   });
   els.btnToggleMap.addEventListener('click', () => setMapVisible(!state.mapVisible));
   els.btnCloseMap.addEventListener('click', () => setMapVisible(false));
+
+  // Option B: Off-route banner 1-tap Recalc & Dismiss
+  if (els.btnRecalcRoute) {
+    els.btnRecalcRoute.addEventListener('click', recalculateRouteFromGps);
+  }
+  if (els.btnDismissOffRoute) {
+    els.btnDismissOffRoute.addEventListener('click', () => {
+      state.offRouteDismissed = true;
+      els.offRouteBanner?.classList.remove('is-visible');
+      syncRoadbookViewport(true);
+    });
+  }
 
   bindRoadbookGestures();
 

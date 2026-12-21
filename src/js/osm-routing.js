@@ -306,23 +306,37 @@ export function convertOsrmRouteToGoogleSchema(osrmRoute) {
 
 /**
  * Fetch live turn-by-turn driving directions using the free public OSRM server.
- * @param {{ origin: { lat: number, lng: number }, destination: { lat: number, lng: number } }} params
+ * When `heading` (0-359°) is supplied during live off-route recalculation, biases the
+ * starting road segment forward along the vehicle's current direction of travel.
+ * @param {{ origin: { lat: number, lng: number }, destination: { lat: number, lng: number }, heading?: number|null }} params
  */
-export async function fetchOsmRoute({ origin, destination }) {
+export async function fetchOsmRoute({ origin, destination, heading = null }) {
   if (!origin || !destination) {
     throw new Error('Both origin and destination coordinates are required.');
   }
 
   const coords = `${origin.lng},${origin.lat};${destination.lng},${destination.lat}`;
-  const url = `${OSRM_URL}/${coords}?steps=true&geometries=polyline&overview=full&annotations=false`;
+  const baseUrl = `${OSRM_URL}/${coords}?steps=true&geometries=polyline&overview=full&annotations=false`;
 
-  const res = await fetch(url);
+  const hasHeading = typeof heading === 'number' && !Number.isNaN(heading);
+  const bearingParam = hasHeading
+    ? `&bearings=${((Math.round(heading) % 360) + 360) % 360},65;`
+    : '';
+
+  let res = await fetch(`${baseUrl}${bearingParam}`);
+  let data = res.ok ? await res.json() : null;
+
+  // If heading-constrained routing fails (e.g., dead-end or one-way), retry unconstrained cleanly
+  if (hasHeading && (!res.ok || data?.code !== 'Ok' || !data?.routes?.length)) {
+    res = await fetch(baseUrl);
+    data = res.ok ? await res.json() : null;
+  }
+
   if (!res.ok) {
     throw new Error(`Free routing service returned HTTP ${res.status}. Please try again.`);
   }
-  const data = await res.json();
-  if (data.code !== 'Ok' || !data.routes?.length) {
-    throw new Error(data.message || 'No driving route found between those locations.');
+  if (data?.code !== 'Ok' || !data?.routes?.length) {
+    throw new Error(data?.message || 'No driving route found between those locations.');
   }
 
   return convertOsrmRouteToGoogleSchema(data.routes[0]);

@@ -13,6 +13,7 @@ import {
   METERS_PER_MILE,
   angleDeltaDeg,
   bearingDeg,
+  distanceToPolylineMeters,
   formatCap,
   formatKm,
   haversineMeters,
@@ -21,6 +22,9 @@ import {
 } from './geo.js';
 
 export const WAYPOINT_TRIGGER_METERS = 40;
+export const OFF_ROUTE_THRESHOLD_METERS = 95;
+export const OFF_ROUTE_HYSTERESIS_METERS = 65;
+export const OFF_ROUTE_CONFIRM_MS = 4500;
 export const VISIBLE_NOTES = 4;
 export const ACTIVE_ROW_SLOT = 1; // 2nd visible row (0-indexed)
 export const GPS_HEADING_MIN_SPEED_KMH = 5; // Switch from magnetometer compass to GPS COG at >= 5 km/h
@@ -94,11 +98,15 @@ export class RallyCockpit {
     this.position = null;
     this.accuracyMeters = null;
     this.distToWaypoint = null;
+    this.offRoute = false;
+    this.distFromRouteMeters = 0;
 
     // Internals
     this._watchId = null;
     this._lastFix = null;
     this._lastOdoFix = null;
+    this._offRouteSinceMs = null;
+    this._offRouteFixes = 0;
     this._simTimer = null;
     this._simDistanceMeters = 0;
     this._simSpeedMultiplier = 2;
@@ -124,6 +132,10 @@ export class RallyCockpit {
     this.speedKmh = 0;
     this.position = roadbook.rows[0]?.waypoint || roadbook.polyline[0] || null;
     this.accuracyMeters = null;
+    this.offRoute = false;
+    this.distFromRouteMeters = 0;
+    this._offRouteSinceMs = null;
+    this._offRouteFixes = 0;
     this._simDistanceMeters = 0;
     this._simPaused = false;
     this._lastFix = null;
@@ -135,6 +147,36 @@ export class RallyCockpit {
 
     this._recomputeWaypointDistance();
     this.onActiveRowChange(this.activeIndex, { reason: 'load' });
+    this._emitTelemetry();
+  }
+
+  /**
+   * Swap in a freshly recalculated roadbook WITHOUT stopping active GPS watchPosition,
+   * magnetometer compass, or Wake Lock. Resets ODO & Partial to 0.00 to match the new roadbook.
+   */
+  replaceRoadbookLive(roadbook, { keepTotalOdo = false } = {}) {
+    this.roadbook = roadbook;
+    this.activeIndex = roadbook.rows.length > 1 ? 1 : 0;
+    if (!keepTotalOdo) {
+      this.totalOdoMeters = 0;
+    }
+    this.tripMeters = 0;
+    this.offRoute = false;
+    this.distFromRouteMeters = 0;
+    this._offRouteSinceMs = null;
+    this._offRouteFixes = 0;
+    this._simDistanceMeters = 0;
+
+    for (const row of roadbook.rows) {
+      row.passed = row.index === 0;
+    }
+
+    if (!this.position) {
+      this.position = roadbook.rows[0]?.waypoint || roadbook.polyline[0] || null;
+    }
+
+    this._recomputeWaypointDistance();
+    this.onActiveRowChange(this.activeIndex, { reason: 'recalc' });
     this._emitTelemetry();
   }
 
@@ -290,6 +332,7 @@ export class RallyCockpit {
     this._setupMediaSession();
     this._startCompass();
     this.onStatus({ type: 'gps', message: 'GPS + COMPASS ACTIVE · ACQUIRING FIX' });
+    this._emitTelemetry();
 
     this._watchId = navigator.geolocation.watchPosition(
       (pos) => {
@@ -419,6 +462,10 @@ export class RallyCockpit {
     this._stopCompass();
     this.mode = 'idle';
     this.capSource = 'deg';
+    this.offRoute = false;
+    this.distFromRouteMeters = 0;
+    this._offRouteSinceMs = null;
+    this._offRouteFixes = 0;
     this._releaseWakeLock();
     this._emitTelemetry();
   }
@@ -593,7 +640,58 @@ export class RallyCockpit {
       }
     }
 
+    // Off-route detection against full route polyline (with hysteresis & confirmation delay)
+    this._updateOffRouteState(fix);
+
     this._emitTelemetry();
+  }
+
+  _updateOffRouteState(fix) {
+    if (!this.roadbook?.polyline?.length || !this.position) {
+      this.offRoute = false;
+      this.distFromRouteMeters = 0;
+      this._offRouteSinceMs = null;
+      this._offRouteFixes = 0;
+      return;
+    }
+
+    // Ignore once stage finish is already passed or fix accuracy is too poor (>45m)
+    const lastRow = this.roadbook.rows?.[this.roadbook.rows.length - 1];
+    if (lastRow?.passed) {
+      this.offRoute = false;
+      this._offRouteSinceMs = null;
+      this._offRouteFixes = 0;
+      return;
+    }
+    if (typeof fix.accuracy === 'number' && fix.accuracy > 45) {
+      return;
+    }
+
+    const dist = distanceToPolylineMeters(this.position, this.roadbook.polyline);
+    this.distFromRouteMeters = Number.isFinite(dist) ? Math.round(dist) : 0;
+
+    if (!this.offRoute) {
+      const movingOrFar = this.speedKmh >= 10 || dist > 160;
+      if (dist > OFF_ROUTE_THRESHOLD_METERS && movingOrFar) {
+        if (this._offRouteSinceMs === null) {
+          this._offRouteSinceMs = fix.timestamp || Date.now();
+          this._offRouteFixes = 1;
+        } else {
+          this._offRouteFixes += 1;
+        }
+        const elapsed = (fix.timestamp || Date.now()) - this._offRouteSinceMs;
+        if (elapsed >= OFF_ROUTE_CONFIRM_MS && this._offRouteFixes >= 2) {
+          this.offRoute = true;
+        }
+      } else {
+        this._offRouteSinceMs = null;
+        this._offRouteFixes = 0;
+      }
+    } else if (dist <= OFF_ROUTE_HYSTERESIS_METERS) {
+      this.offRoute = false;
+      this._offRouteSinceMs = null;
+      this._offRouteFixes = 0;
+    }
   }
 
   _recomputeWaypointDistance() {
@@ -782,6 +880,8 @@ export class RallyCockpit {
       position: this.position,
       accuracyMeters: this.accuracyMeters,
       distToWaypoint: this.distToWaypoint,
+      offRoute: this.offRoute,
+      distFromRouteMeters: this.distFromRouteMeters,
       activeIndex: this.activeIndex,
       activeRow,
     });

@@ -12,6 +12,7 @@ import {
   angleDeltaDeg,
   bearingDeg,
   convertSpeed,
+  distanceToPolylineMeters,
   encodePolyline,
   formatCap,
   formatDistance,
@@ -28,6 +29,9 @@ import { DEMO_ROUTES } from '../src/js/demo-routes.js';
 import {
   ACTIVE_ROW_SLOT,
   GPS_HEADING_MIN_SPEED_KMH,
+  OFF_ROUTE_CONFIRM_MS,
+  OFF_ROUTE_HYSTERESIS_METERS,
+  OFF_ROUTE_THRESHOLD_METERS,
   RallyCockpit,
   VISIBLE_NOTES,
   WAYPOINT_TRIGGER_METERS,
@@ -495,6 +499,125 @@ test('sim: Co-Driver Voice Callouts format rally CAP digits, KM/MI distances, an
   voice.handleTelemetry({ mode: 'gps', simPaused: false, activeRow: rb.rows[2], distToWaypoint: 150 }, 'km');
   assert.equal(spoken.length, 3);
 });
+
+test('sim: Option B off-route detection requires >95m for >=4.5s, clears within 65m hysteresis, and replaceRoadbookLive preserves GPS', () => {
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Off-Route Recalc Test' });
+  const rb2 = parseGoogleRouteToRoadbook(DEMO_ROUTES[1].route, { routeName: 'Recalculated Stage' });
+
+  // Verify distanceToPolylineMeters: 0m on segment, ~160m laterally off
+  const onRoutePt = sampleAlongPolyline(rb.polyline, 400);
+  assert.ok(
+    distanceToPolylineMeters(onRoutePt, rb.polyline) < 2,
+    'Point directly on polyline should report <2m distance'
+  );
+  const lateralPt = { lat: onRoutePt.lat + 0.00145, lng: onRoutePt.lng }; // ~161m north
+  const lateralDist = distanceToPolylineMeters(lateralPt, rb.polyline);
+  assert.ok(
+    lateralDist > OFF_ROUTE_THRESHOLD_METERS && lateralDist < 220,
+    `Expected ~161m lateral distance, got ${lateralDist.toFixed(1)}m`
+  );
+
+  let lastTelem = null;
+  const cockpit = new RallyCockpit({
+    onTelemetry: (t) => {
+      lastTelem = t;
+    },
+  });
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+  cockpit.mode = 'gps';
+
+  // 1) Initial fix on-route -> not off-route
+  let ts = 10_000;
+  cockpit.processPositionFix({
+    lat: onRoutePt.lat,
+    lng: onRoutePt.lng,
+    heading: 90,
+    speedKmh: 45,
+    accuracy: 6,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, false);
+
+  // 2) Poor-accuracy fix (>45m) off-route must be ignored
+  ts += 1000;
+  cockpit.processPositionFix({
+    lat: lateralPt.lat,
+    lng: lateralPt.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 80,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, false, 'Low-accuracy GPS fix (>45m) must not start off-route timer');
+
+  // 3) Brief off-route excursion (< OFF_ROUTE_CONFIRM_MS) must NOT trigger yet
+  ts += 1000;
+  cockpit.processPositionFix({
+    lat: lateralPt.lat,
+    lng: lateralPt.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 6,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, false, 'Single off-route fix must not trigger immediately');
+
+  ts += 2000;
+  cockpit.processPositionFix({
+    lat: lateralPt.lat,
+    lng: lateralPt.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 6,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, false, '2s off-route is still below confirmation window');
+
+  // 4) Sustained off-route >= OFF_ROUTE_CONFIRM_MS (4.5s) triggers offRoute=true
+  ts += OFF_ROUTE_CONFIRM_MS;
+  cockpit.processPositionFix({
+    lat: lateralPt.lat,
+    lng: lateralPt.lng,
+    heading: 0,
+    speedKmh: 45,
+    accuracy: 6,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, true, 'Sustained >95m off-route for >=4.5s must flag offRoute');
+  assert.equal(lastTelem.offRoute, true);
+  assert.ok(lastTelem.distFromRouteMeters > OFF_ROUTE_THRESHOLD_METERS);
+
+  // 5) Returning inside hysteresis threshold (<= 65m) auto-clears offRoute
+  const nearRoutePt = { lat: onRoutePt.lat + 0.0003, lng: onRoutePt.lng }; // ~33m north (< 65m)
+  assert.ok(distanceToPolylineMeters(nearRoutePt, rb.polyline) <= OFF_ROUTE_HYSTERESIS_METERS);
+  ts += 2000;
+  cockpit.processPositionFix({
+    lat: nearRoutePt.lat,
+    lng: nearRoutePt.lng,
+    heading: 90,
+    speedKmh: 45,
+    accuracy: 6,
+    timestamp: ts,
+  });
+  assert.equal(cockpit.offRoute, false, 'Returning within 65m hysteresis must auto-clear offRoute');
+
+  // 6) Trigger off-route again, then test replaceRoadbookLive() keeps GPS active while swapping stage
+  ts += 1000;
+  cockpit.processPositionFix({ lat: lateralPt.lat, lng: lateralPt.lng, heading: 0, speedKmh: 45, accuracy: 6, timestamp: ts });
+  ts += OFF_ROUTE_CONFIRM_MS + 500;
+  cockpit.processPositionFix({ lat: lateralPt.lat, lng: lateralPt.lng, heading: 0, speedKmh: 45, accuracy: 6, timestamp: ts });
+  assert.equal(cockpit.offRoute, true);
+
+  cockpit.replaceRoadbookLive(rb2, { keepTotalOdo: false });
+  assert.equal(cockpit.mode, 'gps', 'replaceRoadbookLive must NOT stop live GPS mode');
+  assert.equal(cockpit.offRoute, false, 'replaceRoadbookLive must clear offRoute state');
+  assert.equal(cockpit.totalOdoMeters, 0, 'Fresh recalculated stage starts at 0.00 total ODO');
+  assert.equal(cockpit.tripMeters, 0, 'Fresh recalculated stage starts at 0.00 partial');
+  assert.equal(cockpit.activeIndex, 1, 'Fresh recalculated stage highlights Waypoint 02 (index 1)');
+  assert.equal(cockpit.roadbook.name, 'Recalculated Stage');
+});
+
 
 
 
