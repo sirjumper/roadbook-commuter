@@ -618,6 +618,33 @@ test('sim: Option B off-route detection requires >95m for >=4.5s, clears within 
   assert.equal(cockpit.roadbook.name, 'Recalculated Stage');
 });
 
+test('sim: SYNC snaps Total Odo to highlighted active upcoming waypoint (activeIndex) and zeros Partial', () => {
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Sync Active Test' });
+  const cockpit = new RallyCockpit({});
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+
+  // Active row defaults to index 1 (Waypoint 02, Stevens Creek Blvd @ 290m)
+  assert.equal(cockpit.activeIndex, 1);
+  cockpit.adjustTripUnits(0.15, 'km');
+  assert.equal(cockpit.totalOdoMeters, 150);
+  assert.equal(cockpit.tripMeters, 150);
+
+  const synced = cockpit.syncOdoToActive();
+  assert.equal(synced.index, 1);
+  assert.equal(cockpit.totalOdoMeters, rb.rows[1].totalMeters, 'SYNC must snap Total Odo to highlighted Row 2 (activeIndex)');
+  assert.equal(cockpit.tripMeters, 0, 'SYNC must zero Partial tripmeter');
+
+  // Advance to index 3 (Waypoint 04) and sync again
+  cockpit.setActiveRow(3, 'manual');
+  cockpit.adjustTripUnits(0.42, 'km');
+  const synced2 = cockpit.syncOdoToActive();
+  assert.equal(synced2.index, 3);
+  assert.equal(cockpit.totalOdoMeters, rb.rows[3].totalMeters);
+  assert.equal(cockpit.tripMeters, 0);
+});
+
+
 
 
 

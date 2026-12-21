@@ -1557,8 +1557,13 @@ function bindEvents() {
       showToast('EMPTY STAGE · NO TULIP TO SYNC');
       return;
     }
-    cockpit.syncOdoToActive();
-    showToast('ODO SYNCED TO PREVIOUS TULIP');
+    const syncedRow = cockpit.syncOdoToActive();
+    if (syncedRow) {
+      const units = state.prefs.units;
+      const wptNum = String(syncedRow.index + 1).padStart(2, '0');
+      const distStr = formatDistance(syncedRow.totalMeters, units);
+      showToast(`ODO SYNCED · WPT ${wptNum} (${distStr} ${units.toUpperCase()})`);
+    }
   });
 
   // Tap WPT badge directly from cockpit to cycle Standard -> Casual Assist -> FIM Pure

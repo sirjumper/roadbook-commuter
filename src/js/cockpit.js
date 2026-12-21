@@ -269,17 +269,18 @@ export class RallyCockpit {
   }
 
   /**
-   * Sync Total Odo to the previous tulip's official roadbook distance and zero Tripmeter.
+   * Sync Total Odo to the highlighted active waypoint's official roadbook distance and zero Partial.
+   * @returns {object|null} The synced roadbook row, or null if no stage is loaded.
    */
   syncOdoToActive() {
-    if (!this.roadbook) return;
-    const prevIdx = Math.max(0, this.activeIndex - 1);
-    const refRow = this.roadbook.rows[prevIdx];
+    if (!this.roadbook) return null;
+    const refRow = this.roadbook.rows[this.activeIndex] || this.roadbook.rows[0] || null;
     if (refRow) {
       this.totalOdoMeters = refRow.totalMeters;
       this.tripMeters = 0;
       this._emitTelemetry();
     }
+    return refRow;
   }
 
   /**
