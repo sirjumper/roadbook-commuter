@@ -644,6 +644,40 @@ test('sim: SYNC snaps Total Odo to highlighted active upcoming waypoint (activeI
   assert.equal(cockpit.tripMeters, 0);
 });
 
+test('sim: v13 restoreProgress() resumes mid-stage ODO/Partial/waypoint cleanly and CoDriverVoice.unlockOnGesture() primes iOS speech', () => {
+  const rb = parseGoogleRouteToRoadbook(DEMO_ROUTES[0].route, { routeName: 'Resume Test' });
+  const cockpit = new RallyCockpit({});
+  cockpit.setSoundEnabled(false);
+  cockpit.loadRoadbook(rb);
+
+  cockpit.restoreProgress({ activeIndex: 4, totalOdoMeters: 2150, tripMeters: 310 });
+  assert.equal(cockpit.activeIndex, 4);
+  assert.equal(cockpit.totalOdoMeters, 2150);
+  assert.equal(cockpit.tripMeters, 310);
+  assert.equal(rb.rows[3].passed, true, 'Rows before restored activeIndex must be marked passed');
+  assert.equal(rb.rows[4].passed, false, 'Restored active row must remain upcoming');
+
+  const spoken = [];
+  const voice = new CoDriverVoice({
+    synth: {
+      cancel() {},
+      speak(utt) {
+        spoken.push(utt);
+      },
+    },
+  });
+  // Disabled voice does not speak on gesture unlock
+  assert.equal(voice.unlockOnGesture(), false);
+  assert.equal(spoken.length, 0);
+
+  // Saved-ON voice primes speechSynthesis silently on GPS/SIM tap gesture
+  voice.setEnabled(true, { announce: false });
+  assert.equal(voice.unlockOnGesture(), true);
+  assert.equal(spoken.length, 1);
+  assert.equal(spoken[0].volume, 0);
+});
+
+
 
 
 

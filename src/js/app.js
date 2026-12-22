@@ -59,12 +59,12 @@ const els = {
   btnTripPlus: document.getElementById('btnTripPlus'),
   btnTripReset: document.getElementById('btnTripReset'),
   btnOdoSync: document.getElementById('btnOdoSync'),
+  btnCasualOdoToggle: document.getElementById('btnCasualOdoToggle'),
   wptBadge: document.getElementById('wptBadge'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
-  btnVoiceQuick: document.getElementById('btnVoiceQuick'),
+  casualEtaBadge: document.getElementById('casualEtaBadge'),
   btnRecenter: document.getElementById('btnRecenter'),
-  glancePill: document.getElementById('glancePill'),
   mapDrawer: document.getElementById('mapDrawer'),
   mapDrawerLabel: document.getElementById('mapDrawerLabel'),
   btnCloseMap: document.getElementById('btnCloseMap'),
@@ -84,6 +84,7 @@ const els = {
   btnSimSpeed: document.getElementById('btnSimSpeed'),
   routeSheet: document.getElementById('routeSheet'),
   btnCloseSheet: document.getElementById('btnCloseSheet'),
+  btnOpenLegend: document.getElementById('btnOpenLegend'),
   routeForm: document.getElementById('routeForm'),
   routingEngineBanner: document.getElementById('routingEngineBanner'),
   routingEngineLabel: document.getElementById('routingEngineLabel'),
@@ -112,6 +113,10 @@ const els = {
   toggleLandscapeFlipSub: document.getElementById('toggleLandscapeFlipSub'),
   toggleVoice: document.getElementById('toggleVoice'),
   toggleVoiceSub: document.getElementById('toggleVoiceSub'),
+  toggleProShorthand: document.getElementById('toggleProShorthand'),
+  toggleProShorthandSub: document.getElementById('toggleProShorthandSub'),
+  toggleBlindStreets: document.getElementById('toggleBlindStreets'),
+  toggleBlindStreetsSub: document.getElementById('toggleBlindStreetsSub'),
   btnSaveCurrentStage: document.getElementById('btnSaveCurrentStage'),
   saveStageForm: document.getElementById('saveStageForm'),
   inputStageNickname: document.getElementById('inputStageNickname'),
@@ -125,16 +130,29 @@ const els = {
   odoDialForm: document.getElementById('odoDialForm'),
   inputOdoKm: document.getElementById('inputOdoKm'),
   chkOdoResetPartial: document.getElementById('chkOdoResetPartial'),
+  legendDialog: document.getElementById('legendDialog'),
+  btnCloseLegend: document.getElementById('btnCloseLegend'),
+  debriefDialog: document.getElementById('debriefDialog'),
+  btnCloseDebrief: document.getElementById('btnCloseDebrief'),
+  btnDebriefNewStage: document.getElementById('btnDebriefNewStage'),
+  debriefStageName: document.getElementById('debriefStageName'),
+  debriefBadges: document.getElementById('debriefBadges'),
+  debriefDist: document.getElementById('debriefDist'),
+  debriefTime: document.getElementById('debriefTime'),
+  debriefMapPeeks: document.getElementById('debriefMapPeeks'),
+  debriefOffRoute: document.getElementById('debriefOffRoute'),
   toast: document.getElementById('toast'),
 };
 
 const PREFS_STORAGE_KEY = 'roadbook_commuter_prefs_v1';
 const SAVED_STAGES_KEY = 'roadbook_commuter_saved_stages_v1';
+const ACTIVE_SESSION_KEY = 'roadbook_commuter_active_session_v1';
+const SESSION_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 const MAX_SAVED_STAGES = 8;
 
 const NAV_MODE_DESCRIPTIONS = {
-  casual: 'Commute Assist: Row 2 approach bar (250m→40m), missed-waypoint auto-catch, and Live CAP cue.',
-  standard: 'Classic rally practice: 40m waypoint auto-advance and WPT distance countdown.',
+  casual: 'Commute Assist: clean cockpit, Row 2 bar, auto-catch, CAP cue, and remaining ETA.',
+  standard: 'Rally Practice: 40m auto-advance, Pro Shorthand default, and WPT distance countdown.',
   fim: 'Hardcore FIM Pure: hides WPT countdown and disables auto-advance — 100% manual nav.',
 };
 
@@ -157,6 +175,15 @@ const state = {
   offRouteDismissed: false,
   wasOffRoute: false,
   recalculating: false,
+  casualOdoOpen: false,
+  lastSessionSaveMs: 0,
+  stageStats: {
+    startedAtMs: null,
+    mapPeeks: 0,
+    offRouteCount: 0,
+    recalcCount: 0,
+    debriefShown: false,
+  },
   prefs: {
     navMode: 'standard', // 'casual' | 'standard' | 'fim'
     units: 'km', // 'km' | 'mi'
@@ -164,6 +191,8 @@ const state = {
     fimColors: true,
     landscapeFlip: false,
     voiceEnabled: false,
+    proShorthand: true,
+    blindStreets: false,
   },
 };
 
@@ -194,6 +223,9 @@ function loadPuristPrefs() {
         fimColors: parsed.fimColors !== undefined ? Boolean(parsed.fimColors) : true,
         landscapeFlip: Boolean(parsed.landscapeFlip),
         voiceEnabled: Boolean(parsed.voiceEnabled),
+        proShorthand:
+          parsed.proShorthand !== undefined ? Boolean(parsed.proShorthand) : navMode !== 'casual',
+        blindStreets: Boolean(parsed.blindStreets),
       };
     }
   } catch {
@@ -245,13 +277,47 @@ function updateRoadbookUnits() {
   }
 }
 
+function syncDockActionButton() {
+  if (!els.btnSimSpeed) return;
+  const isSim = cockpit.mode === 'sim';
+  const voxOn = Boolean(state.prefs.voiceEnabled);
+  if (isSim) {
+    els.btnSimSpeed.classList.remove('dock-btn--vox-on');
+    els.btnSimSpeed.innerHTML = `${cockpit._simSpeedMultiplier}X SIM<span class="sub">${
+      cockpit._simPaused ? 'PAUSED' : 'RUNNING'
+    }</span>`;
+  } else {
+    els.btnSimSpeed.classList.toggle('dock-btn--vox-on', voxOn);
+    els.btnSimSpeed.innerHTML = voxOn
+      ? 'VOX ON<span class="sub">CO-DRIVER ACTIVE</span>'
+      : 'VOX OFF<span class="sub">CO-DRIVER VOICE</span>';
+  }
+}
+
 function applyPuristPrefs({ announceVoice = false } = {}) {
-  const { navMode, units, nightMode, fimColors, landscapeFlip, voiceEnabled } = state.prefs;
+  const {
+    navMode,
+    units,
+    nightMode,
+    fimColors,
+    landscapeFlip,
+    voiceEnabled,
+    proShorthand,
+    blindStreets,
+  } = state.prefs;
   document.body.classList.toggle('mode-casual', navMode === 'casual');
   document.body.classList.toggle('mode-fim', navMode === 'fim');
   document.body.classList.toggle('theme-night', nightMode);
   document.body.classList.toggle('fim-colors', fimColors);
   document.body.classList.toggle('landscape-flipped', landscapeFlip);
+  document.body.classList.toggle('pref-pro-shorthand', Boolean(proShorthand));
+  document.body.classList.toggle('pref-blind-streets', Boolean(blindStreets));
+  document.body.classList.toggle('casual-odo-open', navMode === 'casual' && state.casualOdoOpen);
+
+  if (els.btnCasualOdoToggle) {
+    els.btnCasualOdoToggle.setAttribute('aria-expanded', String(state.casualOdoOpen));
+    els.btnCasualOdoToggle.textContent = state.casualOdoOpen ? 'HIDE ±' : 'ODO ±';
+  }
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
@@ -309,18 +375,148 @@ function applyPuristPrefs({ announceVoice = false } = {}) {
       els.toggleVoiceSub.textContent = voiceEnabled ? 'ON · CO-DRIVER ACTIVE' : 'OFF · SILENT COCKPIT';
     }
   }
-  if (els.btnVoiceQuick) {
-    els.btnVoiceQuick.classList.toggle('is-on', voiceEnabled);
-    els.btnVoiceQuick.setAttribute('aria-pressed', String(voiceEnabled));
-    els.btnVoiceQuick.textContent = voiceEnabled ? 'VOX ON' : 'VOX';
+  if (els.toggleProShorthand) {
+    els.toggleProShorthand.classList.toggle('is-on', Boolean(proShorthand));
+    els.toggleProShorthand.setAttribute('aria-pressed', String(Boolean(proShorthand)));
+    if (els.toggleProShorthandSub) {
+      els.toggleProShorthandSub.textContent = proShorthand ? 'ENGLISH HIDDEN' : 'ENGLISH VISIBLE';
+    }
+  }
+  if (els.toggleBlindStreets) {
+    els.toggleBlindStreets.classList.toggle('is-on', Boolean(blindStreets));
+    els.toggleBlindStreets.setAttribute('aria-pressed', String(Boolean(blindStreets)));
+    if (els.toggleBlindStreetsSub) {
+      els.toggleBlindStreetsSub.textContent = blindStreets ? 'PURE TULIP + CAP' : 'STREETS VISIBLE';
+    }
   }
 
+  syncDockActionButton();
   coDriver.setEnabled(voiceEnabled, { announce: announceVoice });
   updateRoadbookUnits();
   renderDemoPresets();
   renderSavedStages();
   cockpit.setNavMode(navMode);
   syncRoadbookViewport(true);
+}
+
+function saveActiveSession(force = false) {
+  if (!state.roadbook || !state.roadbook.rows?.length) return;
+  const now = Date.now();
+  if (!force && now - state.lastSessionSaveMs < 3500) return;
+  if (cockpit.activeIndex >= state.roadbook.rows.length - 1 && state.stageStats.debriefShown) {
+    clearActiveSession();
+    return;
+  }
+  state.lastSessionSaveMs = now;
+  try {
+    localStorage.setItem(
+      ACTIVE_SESSION_KEY,
+      JSON.stringify({
+        savedAt: now,
+        roadbook: state.roadbook,
+        activeIndex: cockpit.activeIndex,
+        totalOdoMeters: cockpit.totalOdoMeters,
+        tripMeters: cockpit.tripMeters,
+        stageStats: state.stageStats,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadResumableSession() {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.roadbook?.rows?.length) return null;
+    if (Date.now() - (parsed.savedAt || 0) > SESSION_MAX_AGE_MS) {
+      clearActiveSession();
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearActiveSession() {
+  try {
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function openLegendDialog() {
+  if (els.legendDialog) els.legendDialog.classList.add('is-open');
+}
+
+function closeLegendDialog() {
+  if (els.legendDialog) els.legendDialog.classList.remove('is-open');
+}
+
+function formatElapsedMmSs(ms) {
+  const totalSec = Math.max(0, Math.round((ms || 0) / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function openDebriefDialog() {
+  if (!els.debriefDialog || !state.roadbook) return;
+  const units = state.prefs.units;
+  const distMeters = Math.max(cockpit.totalOdoMeters || 0, state.roadbook.totalDistanceMeters || 0);
+  const elapsedMs = state.stageStats.startedAtMs ? Date.now() - state.stageStats.startedAtMs : 0;
+  const modeLabel =
+    state.prefs.navMode === 'casual'
+      ? 'CASUAL ASSIST'
+      : state.prefs.navMode === 'fim'
+      ? 'FIM PURE'
+      : 'STANDARD';
+
+  if (els.debriefStageName) {
+    els.debriefStageName.textContent = state.roadbook.name || 'Stage Complete';
+  }
+  if (els.debriefDist) {
+    els.debriefDist.textContent = `${formatDistance(distMeters, units)} ${units.toUpperCase()}`;
+  }
+  if (els.debriefTime) {
+    els.debriefTime.textContent = formatElapsedMmSs(elapsedMs);
+  }
+  if (els.debriefMapPeeks) {
+    els.debriefMapPeeks.textContent = String(state.stageStats.mapPeeks);
+  }
+  if (els.debriefOffRoute) {
+    els.debriefOffRoute.textContent = String(state.stageStats.offRouteCount);
+  }
+  if (els.debriefBadges) {
+    const badges = [`<span class="debrief-pill debrief-pill--mode">${modeLabel}</span>`];
+    if (state.stageStats.mapPeeks === 0) {
+      badges.push('<span class="debrief-pill debrief-pill--gold">✓ PURE GLANCE · 0 MAP PEEKS</span>');
+    }
+    if (state.stageStats.offRouteCount === 0) {
+      badges.push('<span class="debrief-pill debrief-pill--gold">✓ CLEAN TRACK</span>');
+    }
+    if (state.prefs.proShorthand) {
+      badges.push('<span class="debrief-pill">PRO SHORTHAND</span>');
+    }
+    if (state.prefs.blindStreets) {
+      badges.push('<span class="debrief-pill">BLIND STREETS</span>');
+    }
+    els.debriefBadges.innerHTML = badges.join('');
+  }
+
+  state.stageStats.debriefShown = true;
+  clearActiveSession();
+  window.clearTimeout(state.toastTimer);
+  els.toast.classList.remove('is-visible');
+  els.debriefDialog.classList.add('is-open');
+}
+
+function closeDebriefDialog() {
+  if (els.debriefDialog) els.debriefDialog.classList.remove('is-open');
 }
 
 function showToast(message) {
@@ -374,7 +570,19 @@ function renderEmptyStage() {
   state.windowStart = 0;
   state.offRouteDismissed = false;
   state.wasOffRoute = false;
+  document.body.classList.remove('has-stage', 'is-driving-gps');
   if (els.offRouteBanner) els.offRouteBanner.classList.remove('is-visible');
+  if (els.casualEtaBadge) {
+    els.casualEtaBadge.textContent = '';
+    els.casualEtaBadge.classList.remove('is-visible');
+  }
+
+  const resumable = loadResumableSession();
+  const resumeBtnHtml = resumable
+    ? `<button type="button" class="empty-stage-resume" id="btnEmptyResumeStage">↻ Resume: ${escapeHtml(
+        resumable.roadbook.name || 'Last Stage'
+      )}</button>`
+    : '';
 
   els.routeSubtitle.textContent = 'No Stage Loaded · Tap ROUTE';
   els.roadbookList.classList.add('is-empty');
@@ -384,18 +592,30 @@ function renderEmptyStage() {
       <span class="empty-stage-badge">FIA · DIGITAL ROADBOOK</span>
       <h2 class="empty-stage-title">Empty Stage</h2>
       <p class="empty-stage-sub">Tap <strong>ROUTE</strong> to enter any destination, load a saved commute, or pick a practice stage.</p>
-      <button type="button" class="empty-stage-cta" id="btnEmptyOpenRoute">Set Route / Stage</button>
+      <div class="empty-stage-actions">
+        <button type="button" class="empty-stage-cta" id="btnEmptyOpenRoute">Set Route / Stage</button>
+        ${resumeBtnHtml}
+        <button type="button" class="empty-stage-legend" id="btnEmptyLegend">? 10-Sec Roadbook Legend</button>
+      </div>
     </div>
   `;
 
   const cta = document.getElementById('btnEmptyOpenRoute');
   if (cta) cta.addEventListener('click', openRouteSheet);
+  const legendBtn = document.getElementById('btnEmptyLegend');
+  if (legendBtn) legendBtn.addEventListener('click', openLegendDialog);
+  const resumeBtn = document.getElementById('btnEmptyResumeStage');
+  if (resumeBtn && resumable) {
+    resumeBtn.addEventListener('click', () => {
+      renderRoadbook(resumable.roadbook, { restoreSession: resumable });
+      showToast(`RESUMED · WPT ${String((resumable.activeIndex || 0) + 1).padStart(2, '0')}`);
+    });
+  }
 
   if (els.btnRecenter) {
     els.btnRecenter.classList.remove('is-offcenter');
-    els.btnRecenter.textContent = 'ROW 2 LOCK';
   }
-  handleStatusUpdate({ type: 'idle', message: 'EMPTY STAGE · TAP ROUTE TO START' });
+  handleStatusUpdate({ type: 'idle', message: 'EMPTY STAGE · TAP ROUTE' });
   cockpit._emitTelemetry();
 }
 
@@ -403,11 +623,28 @@ function renderEmptyStage() {
  * Render the 3-column FIA/DMD2 roadbook rows into the scrolling paper container.
  * When `liveSwap` is true (off-route recalculation), preserves active GPS watch & compass.
  */
-function renderRoadbook(roadbook, { liveSwap = false } = {}) {
+function renderRoadbook(roadbook, { liveSwap = false, restoreSession = null } = {}) {
   state.roadbook = roadbook;
   state.offRouteDismissed = false;
   state.wasOffRoute = false;
+  document.body.classList.add('has-stage');
   if (els.offRouteBanner) els.offRouteBanner.classList.remove('is-visible');
+  closeDebriefDialog();
+
+  if (restoreSession?.stageStats) {
+    state.stageStats = { ...restoreSession.stageStats, debriefShown: false };
+  } else if (!liveSwap) {
+    state.stageStats = {
+      startedAtMs: null,
+      mapPeeks: 0,
+      offRouteCount: 0,
+      recalcCount: 0,
+      debriefShown: false,
+    };
+  } else {
+    state.stageStats.recalcCount += 1;
+    state.stageStats.debriefShown = false;
+  }
 
   els.roadbookList.classList.remove('is-empty');
   const units = state.prefs.units;
@@ -471,8 +708,18 @@ function renderRoadbook(roadbook, { liveSwap = false } = {}) {
     cockpit.replaceRoadbookLive(roadbook);
   } else {
     cockpit.loadRoadbook(roadbook);
-    handleStatusUpdate({ type: 'idle', message: 'STAGE READY · TAP GPS OR SIM' });
+    if (restoreSession) {
+      cockpit.restoreProgress({
+        activeIndex: restoreSession.activeIndex,
+        totalOdoMeters: restoreSession.totalOdoMeters,
+        tripMeters: restoreSession.tripMeters,
+      });
+      handleStatusUpdate({ type: 'idle', message: 'RESUMED · TAP GPS OR SIM' });
+    } else {
+      handleStatusUpdate({ type: 'idle', message: 'STAGE READY · TAP GPS' });
+    }
   }
+  saveActiveSession(true);
   syncMapDisplay();
 }
 
@@ -494,6 +741,9 @@ function handleActiveRowChange(activeIndex, { reason }) {
   state.windowStart = computeAnchoredWindowStart(totalRows, activeIndex);
   updateRecenterBadge();
   syncRoadbookViewport(reason === 'load');
+  if (reason !== 'load') {
+    saveActiveSession(true);
+  }
 }
 
 function updateRecenterBadge() {
@@ -504,7 +754,7 @@ function updateRecenterBadge() {
   );
   const offCenter = state.windowStart !== anchoredStart;
   els.btnRecenter.classList.toggle('is-offcenter', offCenter);
-  els.btnRecenter.textContent = offCenter ? 'RECENTER' : 'ROW 2 LOCK';
+  els.btnRecenter.textContent = '↩ ROW 2';
 }
 
 /**
@@ -570,11 +820,17 @@ function syncRoadbookViewport(instant = false) {
 
 function handleWaypointCaptured(row, meta = {}) {
   const boxStr = String(row.boxNumber).padStart(2, '0');
+  const isFinish = row.maneuver === 'ARRIVE' || row.index === (state.roadbook?.rows?.length || 0) - 1;
   if (meta.autoCatch) {
     showToast(`↪ AUTO-CATCH · WAYPOINT ${boxStr} · ${row.shorthand} · PARTIAL 0.00`);
-    return;
+  } else {
+    showToast(`✓ WAYPOINT ${boxStr} · ${row.shorthand} (≤${WAYPOINT_TRIGGER_METERS}m) · PARTIAL 0.00`);
   }
-  showToast(`✓ WAYPOINT ${boxStr} · ${row.shorthand} (≤${WAYPOINT_TRIGGER_METERS}m) · PARTIAL 0.00`);
+  if (isFinish && !state.stageStats.debriefShown) {
+    window.setTimeout(openDebriefDialog, 650);
+  } else {
+    saveActiveSession(true);
+  }
 }
 
 function handleStatusUpdate({ type, message }) {
@@ -592,6 +848,7 @@ function updateOffRouteBanner(t) {
 
   if (isOff && !state.wasOffRoute) {
     state.offRouteDismissed = false;
+    state.stageStats.offRouteCount += 1;
     coDriver.speak('Off route.');
   } else if (!isOff && state.wasOffRoute) {
     state.offRouteDismissed = false;
@@ -727,9 +984,44 @@ function updateCasualCapCue(t) {
   }
 }
 
+function updateCasualEtaBadge(t) {
+  if (!els.casualEtaBadge) return;
+  if (!state.roadbook || t.navMode !== 'casual') {
+    els.casualEtaBadge.textContent = '';
+    els.casualEtaBadge.classList.remove('is-visible');
+    return;
+  }
+  const totalM = Math.max(1, state.roadbook.totalDistanceMeters || 0);
+  const remM = Math.max(0, totalM - (t.totalOdoMeters || 0));
+  const units = state.prefs.units;
+  const distTxt = `${formatDistance(remM, units)} ${units.toUpperCase()}`;
+
+  // Estimate remaining minutes from roadbook duration ratio (or 42 km/h fallback)
+  let etaMin = null;
+  if (state.roadbook.totalDurationSeconds && totalM > 0) {
+    etaMin = Math.max(1, Math.round(((remM / totalM) * state.roadbook.totalDurationSeconds) / 60));
+  } else if (remM > 0) {
+    etaMin = Math.max(1, Math.round((remM / 1000 / 42) * 60));
+  }
+  els.casualEtaBadge.textContent = remM < 60 ? 'ARRIVING' : `REM ${distTxt} · ~${etaMin}M`;
+  els.casualEtaBadge.classList.add('is-visible');
+}
+
 function handleTelemetryUpdate(t) {
   state.latestTelemetry = t;
   const units = state.prefs.units;
+
+  if (!state.stageStats.startedAtMs && state.roadbook && (t.mode === 'gps' || (t.mode === 'sim' && !t.simPaused))) {
+    state.stageStats.startedAtMs = Date.now();
+  }
+
+  // Auto-compact driving header when Live GPS is active
+  const wasDrivingGps = document.body.classList.contains('is-driving-gps');
+  const isDrivingGps = Boolean(state.roadbook && t.mode === 'gps');
+  document.body.classList.toggle('is-driving-gps', isDrivingGps);
+  if (wasDrivingGps !== isDrivingGps) {
+    syncRoadbookViewport(true);
+  }
 
   els.valTrip.textContent = formatDistance(t.tripMeters, units);
   els.valOdo.textContent = formatDistance(t.totalOdoMeters, units);
@@ -784,21 +1076,20 @@ function handleTelemetryUpdate(t) {
     }
   }
 
-  // Option B Off-Route Recalc Banner, P1 Approach Bar, P7 Live CAP Cue & Co-Driver Voice
+  // Option B Off-Route Recalc Banner, Casual ETA, P1 Approach Bar, P7 Live CAP Cue & Co-Driver Voice
   updateOffRouteBanner(t);
+  updateCasualEtaBadge(t);
   updateCasualApproachBar(t);
   updateCasualCapCue(t);
   coDriver.handleTelemetry(t, units);
 
-  // Mode buttons visual state
+  // Mode buttons visual state & smart 6th dock button (VOX when idle/GPS, SIM speed when simulating)
   els.btnStartGps.classList.toggle('icon-btn--active', t.mode === 'gps');
   els.btnStartSim.classList.toggle('icon-btn--active', t.mode === 'sim' && !t.simPaused);
+  syncDockActionButton();
 
-  if (t.mode === 'sim') {
-    els.btnSimSpeed.innerHTML = `${t.simSpeedMultiplier}X SIM<span class="sub">${t.simPaused ? 'PAUSED' : 'RUNNING'}</span>`;
-  } else {
-    const mult = state.simSpeedCycle[state.simSpeedIdx];
-    els.btnSimSpeed.innerHTML = `${mult}X SIM<span class="sub">TAP TO RUN</span>`;
+  if (t.mode === 'gps' || (t.mode === 'sim' && !t.simPaused)) {
+    saveActiveSession(false);
   }
 
   if (state.mapVisible) {
@@ -810,13 +1101,16 @@ function handleTelemetryUpdate(t) {
  * Toggle the "Hide Map" (default) vs "Show Map" safety fallback panel.
  */
 function setMapVisible(visible) {
-  state.mapVisible = Boolean(visible);
+  const nextVisible = Boolean(visible);
+  if (nextVisible && !state.mapVisible && state.roadbook) {
+    state.stageStats.mapPeeks += 1;
+  }
+  state.mapVisible = nextVisible;
   els.mapDrawer.classList.toggle('is-open', state.mapVisible);
   els.btnToggleMap.classList.toggle('is-map-shown', state.mapVisible);
   els.btnToggleMap.innerHTML = state.mapVisible
     ? 'HIDE MAP<span class="sub">BACK TO GLANCE</span>'
-    : 'SHOW MAP<span class="sub">HIDDEN BY DEFAULT</span>';
-  els.glancePill.textContent = state.mapVisible ? 'MAP VISIBLE' : 'MAP HIDDEN';
+    : 'SHOW MAP<span class="sub">HIDDEN</span>';
 
   if (state.mapVisible) {
     syncMapDisplay();
@@ -1207,14 +1501,21 @@ function togglePref(key, onMsg, offMsg) {
 }
 
 const NAV_MODE_TOASTS = {
-  casual: 'CASUAL ASSIST · BAR + AUTO-CATCH + CAP',
-  standard: 'STANDARD MODE · AUTO-ADVANCE ≤40M',
+  casual: 'CASUAL ASSIST · CLEAN COCKPIT + ETA',
+  standard: 'STANDARD · PRO SHORTHAND + AUTO ≤40M',
   fim: 'FIM PURE ON · 100% MANUAL NAV',
 };
 
 function setNavModePref(mode) {
   const valid = mode === 'casual' || mode === 'fim' ? mode : 'standard';
   state.prefs.navMode = valid;
+  // Persona 1 (Casual) defaults English translation ON; Persona 2 (Standard) defaults Pro Shorthand ON
+  if (valid === 'casual') {
+    state.prefs.proShorthand = false;
+    state.casualOdoOpen = false;
+  } else if (valid === 'standard') {
+    state.prefs.proShorthand = true;
+  }
   savePuristPrefs();
   applyPuristPrefs();
   showToast(NAV_MODE_TOASTS[valid]);
@@ -1414,7 +1715,9 @@ function bindKeyboardAndMediaKeys() {
         }
         break;
       case 'Escape':
-        if (els.odoDialog?.classList.contains('is-open')) closeOdoDialog();
+        if (els.legendDialog?.classList.contains('is-open')) closeLegendDialog();
+        else if (els.debriefDialog?.classList.contains('is-open')) closeDebriefDialog();
+        else if (els.odoDialog?.classList.contains('is-open')) closeOdoDialog();
         else if (els.routeSheet.classList.contains('is-open')) closeRouteSheet();
         else if (state.mapVisible) setMapVisible(false);
         break;
@@ -1474,13 +1777,47 @@ function bindEvents() {
     if (e.target === els.routeSheet) closeRouteSheet();
   });
 
+  // 10-Second Rally Shorthand Legend Modal
+  if (els.btnOpenLegend) {
+    els.btnOpenLegend.addEventListener('click', () => {
+      closeRouteSheet();
+      openLegendDialog();
+    });
+  }
+  if (els.btnCloseLegend) {
+    els.btnCloseLegend.addEventListener('click', closeLegendDialog);
+  }
+  if (els.legendDialog) {
+    els.legendDialog.addEventListener('click', (e) => {
+      if (e.target === els.legendDialog) closeLegendDialog();
+    });
+  }
+
+  // Post-Stage Finish Debrief Modal
+  if (els.btnCloseDebrief) {
+    els.btnCloseDebrief.addEventListener('click', closeDebriefDialog);
+  }
+  if (els.btnDebriefNewStage) {
+    els.btnDebriefNewStage.addEventListener('click', () => {
+      closeDebriefDialog();
+      openRouteSheet();
+    });
+  }
+  if (els.debriefDialog) {
+    els.debriefDialog.addEventListener('click', (e) => {
+      if (e.target === els.debriefDialog) closeDebriefDialog();
+    });
+  }
+
   els.btnStartGps.addEventListener('click', () => {
+    cockpit.unlockAudio();
+    coDriver.unlockOnGesture();
     if (cockpit.mode === 'gps') {
       cockpit.stop();
       coDriver.cancel();
       handleStatusUpdate({
         type: 'idle',
-        message: state.roadbook ? 'GPS STOPPED · STANDBY' : 'EMPTY STAGE · TAP ROUTE TO START',
+        message: state.roadbook ? 'GPS STOPPED · STANDBY' : 'EMPTY STAGE · TAP ROUTE',
       });
     } else {
       cockpit.startGps();
@@ -1488,6 +1825,8 @@ function bindEvents() {
   });
 
   els.btnStartSim.addEventListener('click', () => {
+    cockpit.unlockAudio();
+    coDriver.unlockOnGesture();
     if (!state.roadbook) {
       showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
       openRouteSheet();
@@ -1535,6 +1874,7 @@ function bindEvents() {
         const resetPart = Boolean(els.chkOdoResetPartial?.checked);
         const unitLabel = state.prefs.units.toUpperCase();
         cockpit.setTotalOdoUnits(val, state.prefs.units, resetPart);
+        saveActiveSession(true);
         closeOdoDialog();
         showToast(
           resetPart
@@ -1550,6 +1890,7 @@ function bindEvents() {
   bindIcoHoldButton(els.btnTripMinus, -1);
   els.btnTripReset.addEventListener('click', () => {
     cockpit.resetTrip();
+    saveActiveSession(true);
     showToast(`PARTIAL RESET · 0.00 ${state.prefs.units.toUpperCase()}`);
   });
   els.btnOdoSync.addEventListener('click', () => {
@@ -1559,6 +1900,7 @@ function bindEvents() {
     }
     const syncedRow = cockpit.syncOdoToActive();
     if (syncedRow) {
+      saveActiveSession(true);
       const units = state.prefs.units;
       const wptNum = String(syncedRow.index + 1).padStart(2, '0');
       const distStr = formatDistance(syncedRow.totalMeters, units);
@@ -1566,14 +1908,17 @@ function bindEvents() {
     }
   });
 
+  // Casual Mode 1-tap toggle to expand/collapse manual ODO adjust bar
+  if (els.btnCasualOdoToggle) {
+    els.btnCasualOdoToggle.addEventListener('click', () => {
+      state.casualOdoOpen = !state.casualOdoOpen;
+      applyPuristPrefs();
+    });
+  }
+
   // Tap WPT badge directly from cockpit to cycle Standard -> Casual Assist -> FIM Pure
   if (els.wptBadge) {
     els.wptBadge.addEventListener('click', cycleNavMode);
-  }
-
-  // 1-tap VOX pill right inside the cockpit status strip
-  if (els.btnVoiceQuick) {
-    els.btnVoiceQuick.addEventListener('click', toggleVoicePref);
   }
 
   // 3-Way Navigation Mode Segmented Control (Casual / Standard / FIM Pure)
@@ -1582,7 +1927,7 @@ function bindEvents() {
     btn.addEventListener('click', () => setNavModePref(btn.dataset.navMode));
   });
 
-  // Display, Units & Voice Preferences (in Setup Sheet)
+  // Display, Units, Voice & Practice Drills Preferences (in Setup Sheet)
   if (els.toggleUnits) {
     els.toggleUnits.addEventListener('click', toggleUnitsPref);
   }
@@ -1602,6 +1947,16 @@ function bindEvents() {
   if (els.toggleLandscapeFlip) {
     els.toggleLandscapeFlip.addEventListener('click', () => {
       togglePref('landscapeFlip', 'LANDSCAPE · RIGHT TOWER', 'LANDSCAPE · LEFT TOWER');
+    });
+  }
+  if (els.toggleProShorthand) {
+    els.toggleProShorthand.addEventListener('click', () => {
+      togglePref('proShorthand', 'PRO SHORTHAND · ENGLISH HIDDEN', 'ENGLISH NOTES VISIBLE');
+    });
+  }
+  if (els.toggleBlindStreets) {
+    els.toggleBlindStreets.addEventListener('click', () => {
+      togglePref('blindStreets', 'BLIND STREETS · PURE TULIP + CAP', 'STREET NAMES VISIBLE');
     });
   }
 
@@ -1680,20 +2035,17 @@ function bindEvents() {
 
   bindRoadbookGestures();
 
+  // Smart 6th dock button: cycles SIM speed while simulating, acts as big VOX toggle otherwise!
   els.btnSimSpeed.addEventListener('click', () => {
-    if (!state.roadbook) {
-      showToast('EMPTY STAGE · TAP ROUTE TO LOAD A STAGE');
-      openRouteSheet();
+    if (cockpit.mode === 'sim') {
+      state.simSpeedIdx = (state.simSpeedIdx + 1) % state.simSpeedCycle.length;
+      const nextSpeed = state.simSpeedCycle[state.simSpeedIdx];
+      cockpit.setSimSpeed(nextSpeed);
+      if (cockpit._simPaused) cockpit.pauseSim(false);
+      syncDockActionButton();
       return;
     }
-    if (cockpit.mode !== 'sim') {
-      cockpit.startSim(state.simSpeedCycle[state.simSpeedIdx]);
-      return;
-    }
-    state.simSpeedIdx = (state.simSpeedIdx + 1) % state.simSpeedCycle.length;
-    const nextSpeed = state.simSpeedCycle[state.simSpeedIdx];
-    cockpit.setSimSpeed(nextSpeed);
-    if (cockpit._simPaused) cockpit.pauseSim(false);
+    toggleVoicePref();
   });
 
   // Route Setup Form

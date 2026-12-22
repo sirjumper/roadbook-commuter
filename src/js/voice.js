@@ -187,6 +187,30 @@ export class CoDriverVoice {
     }
   }
 
+  /**
+   * Silently prime Web Speech API inside a user tap gesture (e.g., tapping GPS/SIM)
+   * so iOS Safari allows automated voice callouts when VOX was saved ON from a prior session.
+   */
+  unlockOnGesture() {
+    if (!this.enabled) return false;
+    const synth = this._getSynth();
+    if (!synth || typeof synth.speak !== 'function') return false;
+    try {
+      const Utterance =
+        typeof window !== 'undefined' && typeof window.SpeechSynthesisUtterance === 'function'
+          ? window.SpeechSynthesisUtterance
+          : null;
+      const utt = Utterance ? new Utterance(' ') : { text: ' ' };
+      utt.volume = 0;
+      utt.rate = 2;
+      utt.lang = 'en-US';
+      synth.speak(utt);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   resetForRoadbook(roadbookId) {
     this._roadbookId = roadbookId || 'stage';
     this._spokenKeys.clear();

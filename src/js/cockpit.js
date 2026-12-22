@@ -120,6 +120,18 @@ export class RallyCockpit {
     this._compassActive = false;
     this._lastCompassEmitMs = 0;
     this._boundCompassHandler = (ev) => this.processCompassEvent(ev);
+    this._boundVisibilityHandler = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (this.mode === 'gps' || (this.mode === 'sim' && !this._simPaused))
+      ) {
+        this._requestWakeLock();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._boundVisibilityHandler);
+    }
   }
 
   loadRoadbook(roadbook) {
@@ -145,6 +157,24 @@ export class RallyCockpit {
       row.passed = row.index === 0;
     }
 
+    this._recomputeWaypointDistance();
+    this.onActiveRowChange(this.activeIndex, { reason: 'load' });
+    this._emitTelemetry();
+  }
+
+  /**
+   * Restore previously saved in-stage progress (activeIndex, Total Odo, Partial) cleanly.
+   */
+  restoreProgress({ activeIndex = 1, totalOdoMeters = 0, tripMeters = 0 } = {}) {
+    if (!this.roadbook || !this.roadbook.rows.length) return;
+    const clamped = Math.max(0, Math.min(this.roadbook.rows.length - 1, activeIndex));
+    this.activeIndex = clamped;
+    this.totalOdoMeters = Math.max(0, Number(totalOdoMeters) || 0);
+    this.tripMeters = Math.max(0, Number(tripMeters) || 0);
+    this._simDistanceMeters = Math.max(0, this.totalOdoMeters);
+    this.roadbook.rows.forEach((r, idx) => {
+      r.passed = idx < clamped;
+    });
     this._recomputeWaypointDistance();
     this.onActiveRowChange(this.activeIndex, { reason: 'load' });
     this._emitTelemetry();
@@ -186,12 +216,12 @@ export class RallyCockpit {
 
   _simStatusMessage() {
     if (this.navMode === 'fim') {
-      return `SIM DRIVING (${this._simSpeedMultiplier}x) · FIM PURE (MANUAL)`;
+      return `SIM ${this._simSpeedMultiplier}X · FIM PURE`;
     }
     if (this.navMode === 'casual') {
-      return `SIM DRIVING (${this._simSpeedMultiplier}x) · CASUAL ASSIST`;
+      return `SIM ${this._simSpeedMultiplier}X · CASUAL`;
     }
-    return `SIM DRIVING (${this._simSpeedMultiplier}x) · AUTO-ADVANCE ≤40M`;
+    return `SIM ${this._simSpeedMultiplier}X · STANDARD`;
   }
 
   /**
@@ -332,7 +362,7 @@ export class RallyCockpit {
     this._requestWakeLock();
     this._setupMediaSession();
     this._startCompass();
-    this.onStatus({ type: 'gps', message: 'GPS + COMPASS ACTIVE · ACQUIRING FIX' });
+    this.onStatus({ type: 'gps', message: 'GPS · ACQUIRING' });
     this._emitTelemetry();
 
     this._watchId = navigator.geolocation.watchPosition(
@@ -350,7 +380,7 @@ export class RallyCockpit {
       (err) => {
         this.onStatus({
           type: 'warn',
-          message: `GPS: ${err.message || 'Permission denied'}. Use SIM mode to test.`,
+          message: `GPS: ${err.message || 'Permission denied'}`,
         });
       },
       {
@@ -422,7 +452,7 @@ export class RallyCockpit {
           this._captureCurrentWaypoint();
         }
         this.pauseSim(true);
-        this.onStatus({ type: 'done', message: 'STAGE COMPLETE · ASS FINISH REACHED' });
+        this.onStatus({ type: 'done', message: 'ASS FINISH REACHED' });
       }
     }, tickMs);
 
@@ -444,9 +474,7 @@ export class RallyCockpit {
     this._simPaused = typeof forcePause === 'boolean' ? forcePause : !this._simPaused;
     this.onStatus({
       type: 'sim',
-      message: this._simPaused
-        ? 'SIM PAUSED · PRESS SPACE OR PLAY'
-        : this._simStatusMessage(),
+      message: this._simPaused ? 'SIM PAUSED' : this._simStatusMessage(),
     });
     this._emitTelemetry();
   }
@@ -762,6 +790,24 @@ export class RallyCockpit {
     }
   }
 
+  /**
+   * Prime AudioContext inside a user gesture (GPS/SIM tap) so iOS Safari never drops the first chime.
+   */
+  unlockAudio() {
+    if (!this._soundEnabled || typeof window === 'undefined') return false;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return false;
+      if (!this._audioCtx) this._audioCtx = new AudioCtx();
+      if (this._audioCtx.state === 'suspended') {
+        this._audioCtx.resume().catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   _playAdvanceBeep(isFinish = false) {
     if (!this._soundEnabled) return;
     try {
@@ -792,8 +838,14 @@ export class RallyCockpit {
 
   async _requestWakeLock() {
     try {
-      if ('wakeLock' in navigator && !this._wakeLock) {
-        this._wakeLock = await navigator.wakeLock.request('screen');
+      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && !this._wakeLock) {
+        const sentinel = await navigator.wakeLock.request('screen');
+        this._wakeLock = sentinel;
+        sentinel.addEventListener?.('release', () => {
+          if (this._wakeLock === sentinel) {
+            this._wakeLock = null;
+          }
+        });
       }
     } catch {
       // Wake lock not permitted or unsupported

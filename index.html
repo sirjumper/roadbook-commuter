@@ -76,28 +76,28 @@
 
       <!-- Manual Trip Adjust (+0.01 / -0.01, hold for ±0.10) & Mode / WPT Toggle -->
       <div class="telemetry-bar">
-        <div class="trip-adjust-group">
+        <div class="trip-adjust-group" id="tripAdjustGroup">
           <button type="button" class="adj-btn" id="btnTripMinus" title="Tap -0.01 · Hold for ICO ±0.10 ramp">-0.01</button>
           <button type="button" class="adj-btn" id="btnTripPlus" title="Tap +0.01 · Hold for ICO ±0.10 ramp">+0.01</button>
           <button type="button" class="adj-btn adj-btn--reset" id="btnTripReset" title="Reset Partial Tripmeter to 0.00">RST</button>
           <button type="button" class="adj-btn" id="btnOdoSync" title="Sync Total Odo to Highlighted Active Waypoint">SYNC</button>
         </div>
+        <button type="button" class="adj-btn casual-odo-toggle" id="btnCasualOdoToggle" title="Show/Hide manual ODO adjust buttons" aria-expanded="false">ODO ±</button>
         <button type="button" class="wpt-badge" id="wptBadge" title="Tap to cycle Mode: Standard → Casual Assist → Hardcore FIM Pure">
           WPT ---m
         </button>
       </div>
     </section>
 
-    <!-- Compact Live Mode & Hide-Map Glance Discipline Status Strip -->
+    <!-- Compact Live Mode, Casual ETA & Off-Anchor Recenter Strip -->
     <div class="status-strip">
-      <div>
+      <div class="status-left">
         <span class="status-dot" id="statusDot"></span>
-        <span id="statusText">STANDBY · TAP SIM OR GPS</span>
+        <span id="statusText">STANDBY · TAP ROUTE</span>
       </div>
-      <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-        <button type="button" class="slot-toggle-btn" id="btnVoiceQuick" title="Toggle Co-Driver Voice Callouts (V)" aria-pressed="false">VOX</button>
-        <button type="button" class="slot-toggle-btn" id="btnRecenter" title="Snap active upcoming note back to the 2nd row">ROW 2 LOCK</button>
-        <div class="glance-pill" id="glancePill">MAP HIDDEN</div>
+      <div class="status-right">
+        <span class="casual-eta-pill" id="casualEtaBadge"></span>
+        <button type="button" class="slot-toggle-btn" id="btnRecenter" title="Snap active upcoming note back to the 2nd row">↩ ROW 2</button>
       </div>
     </div>
 
@@ -107,7 +107,7 @@
       <section class="map-drawer" id="mapDrawer" aria-label="Safety Fallback Map">
         <div class="map-drawer-header">
           <span id="mapDrawerLabel">Safety Fallback Map · Glance Discipline Paused</span>
-          <button type="button" class="adj-btn" id="btnCloseMap" style="height:24px;padding:0 8px;font-size:10px;">HIDE MAP</button>
+          <button type="button" class="adj-btn" id="btnCloseMap" style="height:26px;padding:0 10px;font-size:10px;">HIDE MAP</button>
         </div>
         <div class="map-viewport">
           <canvas id="tacticalMapCanvas" aria-label="Tactical route polyline map"></canvas>
@@ -162,9 +162,9 @@
         SKIP WPT ⏭
         <span class="sub">SKIP WAYPOINT</span>
       </button>
-      <button type="button" class="dock-btn" id="btnSimSpeed" title="Toggle Simulator Speed / Pause">
-        2X SIM
-        <span class="sub">TAP TO RUN</span>
+      <button type="button" class="dock-btn" id="btnSimSpeed" title="Toggle Co-Driver Voice (Live/Idle) or Simulator Speed (SIM)">
+        VOX OFF
+        <span class="sub">CO-DRIVER VOICE</span>
       </button>
     </nav>
   </div>
@@ -174,7 +174,10 @@
     <div class="sheet-panel">
       <div class="sheet-header">
         <h2 id="routeSheetTitle">Stage Setup · Route Input</h2>
-        <button type="button" class="icon-btn" id="btnCloseSheet">CLOSE</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="icon-btn" id="btnOpenLegend" title="10-Second Rally Shorthand & Tulip Decoder">? LEGEND</button>
+          <button type="button" class="icon-btn" id="btnCloseSheet">CLOSE</button>
+        </div>
       </div>
 
       <form id="routeForm" autocomplete="off">
@@ -276,6 +279,21 @@
         <span class="pref-sub" id="toggleVoiceSub">OFF · SILENT COCKPIT</span>
       </button>
 
+      <div class="field-label" style="margin:12px 0 8px;">
+        <span>Rally Reading Drills</span>
+        <span>SHORTHAND FLUENCY</span>
+      </div>
+      <div class="pref-grid">
+        <button type="button" class="pref-toggle" id="toggleProShorthand" aria-pressed="true">
+          <span class="pref-title">PRO SHORTHAND</span>
+          <span class="pref-sub" id="toggleProShorthandSub">ENGLISH HIDDEN</span>
+        </button>
+        <button type="button" class="pref-toggle" id="toggleBlindStreets" aria-pressed="false">
+          <span class="pref-title">BLIND STREETS</span>
+          <span class="pref-sub" id="toggleBlindStreetsSub">STREETS VISIBLE</span>
+        </button>
+      </div>
+
       <hr class="section-divider" />
 
       <!-- Saved Favorite Commutes (1-Tap Offline Launch) -->
@@ -348,7 +366,76 @@
     </div>
   </div>
 
-  <!-- 40m Waypoint Capture Toast -->
+  <!-- 10-Second Rally Shorthand & Tulip Decoder Modal -->
+  <div class="sheet-backdrop" id="legendDialog" role="dialog" aria-modal="true" aria-labelledby="legendDialogTitle">
+    <div class="sheet-panel sheet-panel--compact">
+      <div class="sheet-header">
+        <h2 id="legendDialogTitle">Rally Roadbook · Quick Legend</h2>
+        <button type="button" class="icon-btn" id="btnCloseLegend">CLOSE</button>
+      </div>
+      <div class="legend-section">
+        <div class="legend-heading">How to Read a Tulip (Bottom → Top)</div>
+        <p class="legend-copy">Enter at the <strong>dot (●)</strong>, follow the thick black line out the <strong>arrow (➔)</strong>. Grey/dashed roads are intersections you ignore. <strong>CAP</strong> is your outgoing compass bearing (<code>000°=N · 090°=E · 180°=S · 270°=W</code>).</p>
+      </div>
+      <div class="legend-section">
+        <div class="legend-heading">FIA Rally Shorthand</div>
+        <div class="legend-grid">
+          <div class="legend-item"><code>T R / T L</code><span>Turn Right / Left</span></div>
+          <div class="legend-item"><code>KPR / KPL</code><span>Keep Right / Left</span></div>
+          <div class="legend-item"><code>BR / BL</code><span>Bear (Slight) R / L</span></div>
+          <div class="legend-item"><code>HP R / L</code><span>Sharp / Hairpin Turn</span></div>
+          <div class="legend-item"><code>MRG</code><span>Highway Merge</span></div>
+          <div class="legend-item"><code>RBT 2ND</code><span>Roundabout Exit #</span></div>
+          <div class="legend-item"><code>DSS / ASS</code><span>Stage Start / Finish</span></div>
+          <div class="legend-item"><code>! / !! / DZ</code><span>Caution / Danger / Zone</span></div>
+        </div>
+      </div>
+      <div class="legend-section">
+        <div class="legend-heading">Cockpit Instruments</div>
+        <div class="legend-grid">
+          <div class="legend-item"><code>TOTAL ODO</code><span>Stage distance (tap to dial)</span></div>
+          <div class="legend-item"><code>PARTIAL</code><span>Distance since last tulip</span></div>
+          <div class="legend-item"><code>RST</code><span>Zero Partial tripmeter</span></div>
+          <div class="legend-item"><code>SYNC</code><span>Snap ODO to Row 2 tulip</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage Complete · Rally Timecard Debrief Modal -->
+  <div class="sheet-backdrop" id="debriefDialog" role="dialog" aria-modal="true" aria-labelledby="debriefTitle">
+    <div class="sheet-panel sheet-panel--compact">
+      <div class="sheet-header">
+        <h2 id="debriefTitle">ASS FINISH · Stage Timecard</h2>
+        <button type="button" class="icon-btn" id="btnCloseDebrief">CLOSE</button>
+      </div>
+      <div class="debrief-stage-name" id="debriefStageName">Stage Complete</div>
+      <div class="debrief-badges" id="debriefBadges"></div>
+      <div class="debrief-grid">
+        <div class="debrief-stat">
+          <span class="debrief-label">Distance</span>
+          <span class="debrief-val" id="debriefDist">0.00 KM</span>
+        </div>
+        <div class="debrief-stat">
+          <span class="debrief-label">Stage Time</span>
+          <span class="debrief-val" id="debriefTime">00:00</span>
+        </div>
+        <div class="debrief-stat">
+          <span class="debrief-label">Map Peeks</span>
+          <span class="debrief-val" id="debriefMapPeeks">0</span>
+        </div>
+        <div class="debrief-stat">
+          <span class="debrief-label">Off-Route</span>
+          <span class="debrief-val" id="debriefOffRoute">0</span>
+        </div>
+      </div>
+      <div class="debrief-actions">
+        <button type="button" class="primary-cta" id="btnDebriefNewStage">Load Next Stage</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Waypoint / Status Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script type="module" src="./src/js/app.js"></script>

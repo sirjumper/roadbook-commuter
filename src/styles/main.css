@@ -1005,6 +1005,11 @@ input {
   color: #0a0a0a;
 }
 
+.dock-btn--primary:hover {
+  background: var(--rally-yellow-dim);
+  color: #0a0a0a;
+}
+
 .dock-btn--primary span.sub {
   color: #3f3f46;
 }
@@ -1350,26 +1355,30 @@ input {
   margin-right: 4px;
 }
 
-/* Toast notification for 40m waypoint capture */
+/* Floating toast notification (positioned above bottom dock so top controls stay unobstructed) */
 .toast {
   position: fixed;
-  top: calc(14px + var(--safe-top));
+  bottom: calc(114px + var(--safe-bottom));
   left: 50%;
-  transform: translateX(-50%) translateY(-18px);
-  background: #0a0a0a;
+  transform: translateX(-50%) translateY(14px);
+  max-width: calc(100vw - 24px);
+  background: rgba(10, 12, 16, 0.96);
   color: var(--rally-yellow);
   border: 2px solid var(--rally-yellow);
   padding: 7px 14px;
   border-radius: 8px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.04em;
+  text-align: center;
+  line-height: 1.25;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   z-index: 60;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s ease, transform 0.18s ease;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .toast.is-visible {
@@ -1522,35 +1531,36 @@ input {
   }
 
   .instrument-cell {
-    padding: 4px 6px;
+    padding: 6px 8px;
   }
 
   .inst-value,
   .inst-value--trip,
   .inst-value--cap,
   .inst-value--speed {
-    font-size: 19px;
-    margin-top: 1px;
+    font-size: 25px;
+    line-height: 1.08;
+    margin-top: 2px;
   }
 
   .inst-sub {
-    font-size: 9px;
+    font-size: 9.5px;
   }
 
   .telemetry-bar {
-    margin-top: 5px;
+    margin-top: 6px;
   }
 
   .adj-btn,
   .wpt-badge {
-    height: 27px;
-    font-size: 10px;
-    padding: 0 6px;
+    height: 33px;
+    font-size: 11px;
+    padding: 0 7px;
   }
 
   .status-strip {
-    padding: 3px 8px;
-    font-size: 9px;
+    padding: 4px 8px;
+    font-size: 9.5px;
   }
 
   .control-dock {
@@ -1559,7 +1569,7 @@ input {
   }
 
   .dock-btn {
-    height: 33px;
+    height: 36px;
     font-size: 12px;
   }
 
@@ -2325,6 +2335,351 @@ body.theme-night .empty-stage-badge {
   cursor: pointer;
   line-height: 1;
 }
+
+/* ==========================================================================
+   v13: Phone Declutter, Glove Targets, Casual Assist & Standard Practice Drills
+   ========================================================================== */
+
+/* Taller portrait touch targets for arm's-length phone mount */
+.adj-btn,
+.wpt-badge {
+  height: 36px;
+}
+
+.dock-btn {
+  height: 44px;
+}
+
+.dock-btn--vox-on {
+  background: #123326;
+  border-color: #22c55e;
+  color: #bbf7d0;
+}
+
+.dock-btn--vox-on span.sub {
+  color: #86efac;
+}
+
+/* De-emphasize ROUTE yellow once a stage is loaded so peripheral vision stays on Row 2 */
+body.has-stage #btnOpenRoute.icon-btn--accent {
+  background: var(--bezel-elevated);
+  border-color: #3f4a5c;
+  color: var(--bezel-text);
+}
+
+/* Auto-compact driving focus header when Live GPS is rolling */
+body.is-driving-gps .top-bar {
+  padding-top: calc(4px + var(--safe-top));
+  padding-bottom: 4px;
+}
+
+body.is-driving-gps .brand-mark {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+}
+
+body.is-driving-gps .brand-titles h1 {
+  font-size: 14px;
+}
+
+body.is-driving-gps .top-bar .icon-btn {
+  height: 30px;
+  font-size: 12px;
+}
+
+/* Status strip declutter: hide ROW 2 recenter button unless scrolled off Row 2 */
+.status-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#btnRecenter {
+  display: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 10px;
+}
+
+#btnRecenter.is-offcenter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Persona 1 (Casual): Remaining Distance / ETA badge in status strip */
+.casual-eta-pill {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: #5eead4;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+body.mode-casual .casual-eta-pill.is-visible {
+  display: inline-block;
+}
+
+/* Persona 1 (Casual): Clean collapsed manual ODO adjust bar with 1-tap expand */
+.casual-odo-toggle {
+  display: none;
+}
+
+body.mode-casual:not(.casual-odo-open) .trip-adjust-group {
+  display: none;
+}
+
+body.mode-casual .casual-odo-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+body.mode-casual.casual-odo-open .casual-odo-toggle {
+  background: #1e293b;
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+/* Persona 1 (Casual): Keep English translation line readable even on compact 375px phones */
+body.mode-casual:not(.pref-pro-shorthand) .roadbook-scroll.is-compact .rb-raw-note {
+  display: block;
+  font-size: 10px;
+}
+
+/* Persona 2 (Standard / Practice Drills): Pro Shorthand & Blind Streets */
+body.pref-pro-shorthand .rb-raw-note {
+  display: none !important;
+}
+
+body.pref-blind-streets .rb-road-name {
+  display: none !important;
+}
+
+/* Empty Stage action cluster (Set Route + Resume Last Stage + Quick Legend) */
+.empty-stage-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  width: 100%;
+  max-width: 260px;
+}
+
+.empty-stage-actions .empty-stage-cta {
+  width: 100%;
+  margin-top: 0;
+}
+
+.empty-stage-resume {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1.5px solid #22c55e;
+  background: rgba(20, 83, 45, 0.25);
+  color: #14532d;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+body.theme-night .empty-stage-resume {
+  color: #86efac;
+  background: rgba(20, 83, 45, 0.45);
+}
+
+.empty-stage-legend {
+  background: transparent;
+  border: 1px solid rgba(100, 116, 139, 0.45);
+  color: var(--paper-muted);
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+body.theme-night .empty-stage-legend {
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+/* 10-Second Rally Shorthand Legend Modal */
+.legend-section {
+  margin-bottom: 12px;
+}
+
+.legend-heading {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--rally-yellow);
+  margin-bottom: 6px;
+}
+
+.legend-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--bezel-text);
+}
+
+.legend-copy code,
+.legend-item code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--rally-yellow);
+  background: var(--bezel-bg);
+  border: 1px solid var(--bezel-border);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.legend-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.legend-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bezel-bg);
+  border: 1px solid var(--bezel-border);
+}
+
+.legend-item span {
+  font-size: 11px;
+  color: var(--bezel-muted);
+}
+
+/* Post-Stage Finish Debrief Timecard Modal */
+.debrief-stage-name {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--bezel-text);
+  margin-bottom: 8px;
+}
+
+.debrief-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.debrief-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--bezel-border);
+  background: var(--bezel-bg);
+  color: var(--bezel-muted);
+}
+
+.debrief-pill--gold {
+  border-color: #22c55e;
+  background: rgba(22, 163, 74, 0.18);
+  color: #86efac;
+}
+
+.debrief-pill--mode {
+  border-color: rgba(255, 230, 0, 0.5);
+  color: var(--rally-yellow);
+}
+
+.debrief-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.debrief-stat {
+  background: var(--bezel-bg);
+  border: 1px solid var(--bezel-border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.debrief-label {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bezel-muted);
+}
+
+.debrief-val {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--bezel-text);
+}
+
+.debrief-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-height: 700px) and (orientation: portrait) {
+  .adj-btn,
+  .wpt-badge {
+    height: 33px;
+  }
+  .dock-btn {
+    height: 40px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 460px) {
+  .adj-btn,
+  .wpt-badge {
+    height: 33px;
+  }
+  .dock-btn {
+    height: 36px;
+  }
+  .toast {
+    bottom: calc(92px + var(--safe-bottom));
+  }
+}
+
 
 
 
